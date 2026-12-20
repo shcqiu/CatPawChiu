@@ -159,6 +159,9 @@ export function makeQuarkUc({key, name, host, referer, ua, pr, getCache, setCach
                 headers: {
                     'User-Agent': ua,
                     Referer: referer,
+                    // 夸克/UC 的 OSS 直链带 callback 回调校验，必须带登录 Cookie
+                    // 否则下载时 OSS 回调被拒（RequestDeniedByCallback），播放器显示 loading failed
+                    Cookie: cookie,
                 },
             };
         },

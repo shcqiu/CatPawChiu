@@ -9,6 +9,9 @@ import {client, item, brief} from './common.js';
 import {TIMEOUT_LONG} from '../timeouts.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+// dlink/真实下载地址必须用 pan.baidu.com UA：用浏览器 UA 会 403 hitcode:119，
+// 用 pan UA 才能拿到 302 跳转并最终 206 播放
+const PAN_UA = 'pan.baidu.com';
 const API = 'https://pan.baidu.com/api';
 
 const baseParams = () => ({
@@ -73,9 +76,10 @@ export default {
         const dlink = meta.data?.info?.[0]?.dlink;
         if (!dlink) throw new Error(`百度网盘直链获取失败：${brief(meta.data)}`);
 
-        // dlink 需要再用 Cookie 换一次 302，才能得到可直连的签名地址
+        // dlink 必须用 pan.baidu.com UA + Cookie 换一次 302，才能得到真实下载地址；
+        // 浏览器 UA 会返回 403 hitcode:119（跳转拿不到，播放器自然 loading failed）
         const jump = await client.get(dlink, {
-            headers: {'User-Agent': UA, Cookie: cookie, Referer: 'https://pan.baidu.com/'},
+            headers: {'User-Agent': PAN_UA, Cookie: cookie, Referer: 'https://pan.baidu.com/'},
             maxRedirects: 0,
             timeout: TIMEOUT_LONG,
         });
@@ -84,7 +88,8 @@ export default {
             : dlink;
         return {
             url,
-            headers: {'User-Agent': UA, Referer: 'https://pan.baidu.com/'},
+            // 真实地址同样只认 pan UA + BDUSS Cookie
+            headers: {'User-Agent': PAN_UA, Referer: 'https://pan.baidu.com/', Cookie: cookie},
         };
     },
 };
