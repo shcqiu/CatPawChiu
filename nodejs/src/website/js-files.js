@@ -14,35 +14,8 @@ import {
 } from '../util/js-dir-sources.js';
 import {invalidateSpiders} from '../util/spider-invalidate.js';
 import {safeGet} from '../util/safe-url.js';
+import {parseMultipart} from '../util/multipart.js';
 
-function parseMultipart(buffer, contentType) {
-    const match = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(String(contentType || ''));
-    const boundary = String(match?.[1] || match?.[2] || '').trim();
-    if (!boundary) throw new Error('缺少 multipart boundary');
-    const delimiter = Buffer.from(`--${boundary}`);
-    let pos = buffer.indexOf(delimiter);
-    while (pos >= 0) {
-        const next = buffer.indexOf(delimiter, pos + delimiter.length);
-        if (next < 0) break;
-        const headerStart = pos + delimiter.length;
-        if (buffer.slice(headerStart, headerStart + 2).toString() === '--') break;
-        const headerEnd = buffer.indexOf('\r\n\r\n', headerStart);
-        if (headerEnd < 0 || headerEnd > next) { pos = next; continue; }
-        const headerText = buffer.slice(headerStart, headerEnd).toString('utf8');
-        const disposition = (/content-disposition:[^\r\n]*/i.exec(headerText) || [''])[0];
-        const field = (/\bname="([^"]*)"/i.exec(disposition) || [])[1];
-        let filename = (/\bfilename="([^"]*)"/i.exec(disposition) || [])[1];
-        const encodedName = (/\bfilename\*=UTF-8''([^;]+)/i.exec(disposition) || [])[1];
-        if (encodedName) {
-            try { filename = decodeURIComponent(encodedName.trim()); } catch (_) {}
-        }
-        let bodyEnd = next;
-        if (buffer[bodyEnd - 2] === 13 && buffer[bodyEnd - 1] === 10) bodyEnd -= 2;
-        if (field === 'file') return {filename: filename || '', data: buffer.slice(headerEnd + 4, bodyEnd)};
-        pos = next;
-    }
-    return null;
-}
 
 function fail(reply, error, status = 400) {
     const code = String(error?.code || '');

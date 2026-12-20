@@ -77,7 +77,7 @@ export async function detail(shareUrls, req) {
         return {
             key,
             url,
-            order: globalThis.Pans.findIndex(pan => pan.key === key)
+            order: (globalThis.Pans || []).findIndex(pan => pan.key === key)
         }
     }).filter(item => item.key)
     shareUrlsWithMoreInfo.sort((a, b) => a.order - b.order);

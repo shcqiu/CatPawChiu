@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import {Readable} from 'node:stream';
 import req from '../../util/req.js';
+import {assertSafeUrl} from '../../util/safe-url.js';
 
 /* ------------------------------ 常量 ------------------------------ */
 
@@ -458,6 +459,11 @@ async function handleProxy(request, reply, store) {
     }
     if (!isHttp(target) || !['hls', 'media', 'key', 'map'].includes(kind)) {
         return reply.code(400).send('无效媒体地址');
+    }
+    try {
+        await assertSafeUrl(target, {allowPrivate: false, allowLoopback: false});
+    } catch (e) {
+        return reply.code(400).send('媒体地址不被允许');
     }
 
     entry.expires = Date.now() + 6 * 36e5;

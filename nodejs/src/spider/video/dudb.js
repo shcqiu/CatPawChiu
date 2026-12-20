@@ -6,6 +6,7 @@
  * 解决远程播放列表相对路径与 Referer 问题。
  */
 import req from '../../util/req.js';
+import {assertSafeUrl} from '../../util/safe-url.js';
 import {
     decodePlayId,
     detail,
@@ -83,6 +84,12 @@ export default {
             if (!url) return reply.code(400).send('missing url');
             let finalUrl = decodePlayId(url);
             if (!/^https?:\/\//i.test(finalUrl)) return reply.code(400).send('invalid url');
+            try {
+                // 防止把 /m3u8-clean 当 SSRF 跳板：只允许公网 http(s) 目标
+                await assertSafeUrl(finalUrl, {allowPrivate: false, allowLoopback: false});
+            } catch (e) {
+                return reply.code(400).send('blocked url');
+            }
 
             const headers = {'User-Agent': M3U8_UA, Accept: '*/*'};
             const ref = referer || originOfUrl(finalUrl);

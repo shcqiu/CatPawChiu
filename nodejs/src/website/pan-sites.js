@@ -64,7 +64,8 @@ export async function setConfig(server, key, body) {
         urls: urls.length ? urls : cfg.urls,
         cookie: b.cookie === undefined ? cfg.cookie : String(b.cookie || '').trim(),
         username: b.username === undefined ? cfg.username : String(b.username || '').trim(),
-        password: b.password === undefined || b.password === '' ? cfg.password : String(b.password),
+        // 与 cookie 保持一致：传空串表示主动清空已保存密码
+        password: b.password === undefined ? cfg.password : String(b.password || ''),
         agg: b.agg === undefined ? cfg.agg : Boolean(b.agg),
     };
     for (const [k, v] of Object.entries(patch)) {

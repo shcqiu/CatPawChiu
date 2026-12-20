@@ -50,7 +50,17 @@ function stripHopHeaders(headers) {
   return out;
 }
 
-function parseRange(rangeHeader, total) {
+/** 回给客户端的响应头只放行白名单，避免把上游 set-cookie 等敏感头透传出去 */
+const RESPONSE_HEADER_WHITELIST = /^(content-type|content-disposition|content-encoding|cache-control|etag|last-modified|expires|accept-ranges|content-range|content-length|vary)$/i;
+export function pickResponseHeaders(headers) {
+  const out = {};
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (RESPONSE_HEADER_WHITELIST.test(k)) out[k] = v;
+  }
+  return out;
+}
+
+export function parseRange(rangeHeader, total) {
   if (!rangeHeader) return {start: 0, end: Math.max(0, total - 1), partial: false, unsatisfiable: false};
   const h = String(rangeHeader).trim();
   const suffix = /^bytes=-(\d+)$/.exec(h);
@@ -113,7 +123,7 @@ async function probe(url, headers, timeout, refreshUrl) {
     const total = Number.isFinite(totalFromRange) ? totalFromRange : Number(resp.headers['content-length']);
     if (!Number.isFinite(total) || total <= 0) return null;
     // resp.headers 是响应头，只用于回给客户端；真正下载必须继续带原始请求头（DLNA UA）
-    const h = stripHopHeaders(resp.headers);
+    const h = pickResponseHeaders(resp.headers);
     const requestHeaders = stripHopHeaders(headers);
     return {url: currentUrl, headers: h, requestHeaders, contentLength: total, realContentLength: total, sourceOffset: 0};
   }
@@ -308,6 +318,8 @@ async function downloadChunk(session, idx) {
   const finalFile = join(session.cacheDir, `${idx}.p`);
 
   const attempts = Math.max(1, Number(session.retries || 0) + 1);
+  const MAX_REFRESHES = 2;
+  let refreshes = 0;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     let resp;
     try {
@@ -331,7 +343,8 @@ async function downloadChunk(session, idx) {
       return finalFile;
     } catch (e) {
       const status = e?.response?.status || e?.statusCode;
-      if ([401, 403, 412].includes(status) && await refreshSessionUrl(session)) {
+      if ([401, 403, 412].includes(status) && refreshes < MAX_REFRESHES && await refreshSessionUrl(session)) {
+        refreshes++;
         attempt = 0;
         continue;
       }
@@ -373,6 +386,9 @@ async function streamFirstChunk(session, idx, byteStart, byteEnd, stream, isAbor
   let writer = null;
 
   const attempts = Math.max(1, Number(session.retries || 0) + 1);
+  const MAX_REFRESHES = 2;
+  let refreshes = 0;
+  const wantLen = realEnd - realStart + 1;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     let resp;
     let written = 0;
@@ -384,14 +400,44 @@ async function streamFirstChunk(session, idx, byteStart, byteEnd, stream, isAbor
         headers: {...cloneHeaders(session.headers), Range: `bytes=${realStart}-${realEnd}`},
         validateStatus: (s) => s === 200 || s === 206,
       });
+      // 206 的起始偏移必须与请求一致；200 表示上游忽略了 Range，需要从整文件里跳过前缀再截断，
+      // 否则会把整文件写进按 Range 声明了 content-length 的客户端流，造成协议错位
+      if (resp.status === 206) {
+        const cr = String(resp.headers?.['content-range'] || '');
+        const m = /^bytes\s+(\d+)-/.exec(cr);
+        if (m && Number(m[1]) !== realStart) {
+          resp.data?.destroy?.();
+          throw new Error(`分片 ${idx} 偏移不符: ${cr}`);
+        }
+      } else if (resp.status !== 200) {
+        resp.data?.destroy?.();
+        throw new Error(`分片 ${idx} 状态异常: ${resp.status}`);
+      }
+      let skip = resp.status === 200 ? realStart : 0;
       if (fullChunk) {
         writer = fs.createWriteStream(tmp);
       }
-      for await (const buf of resp.data) {
+      for await (const raw of resp.data) {
         if (isAborted()) break;
-        written += buf.length;
-        if (writer && !writer.write(buf)) await once(writer, 'drain');
-        if (!stream.write(buf)) await once(stream, 'drain');
+        let buf = raw;
+        if (skip > 0) {
+          if (buf.length <= skip) {
+            skip -= buf.length;
+            continue;
+          }
+          buf = buf.subarray(skip);
+          skip = 0;
+        }
+        if (written + buf.length > wantLen) buf = buf.subarray(0, wantLen - written);
+        if (buf.length) {
+          written += buf.length;
+          if (writer && !writer.write(buf)) await once(writer, 'drain');
+          if (!stream.write(buf)) await once(stream, 'drain');
+        }
+        if (written >= wantLen) {
+          resp.data?.destroy?.();
+          break;
+        }
       }
       if (writer) {
         writer.end();
@@ -416,7 +462,8 @@ async function streamFirstChunk(session, idx, byteStart, byteEnd, stream, isAbor
       }
       await fs.promises.rm(tmp, {force: true}).catch(() => {});
       const status = e?.response?.status || e?.statusCode;
-      if ([401, 403, 412].includes(status) && await refreshSessionUrl(session)) {
+      if ([401, 403, 412].includes(status) && refreshes < MAX_REFRESHES && await refreshSessionUrl(session)) {
+        refreshes++;
         attempt = 0;
         continue;
       }

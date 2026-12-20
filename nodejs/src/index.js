@@ -1,5 +1,5 @@
 import fastify from 'fastify';
-import router from './router.js';
+import router, { resetRouterCaches } from './router.js';
 import { JsonDB, Config } from 'node-json-db';
 import axios from 'axios';
 import website from "./website/index.js";
@@ -51,6 +51,8 @@ const scheduleSaveProfile = () => {
  * @return {void}
  */
 export async function start(config) {
+    // 宿主 stop() 后快速再次 start()：清掉上一个实例留下的模块级缓存（spider/handler/弹幕映射）
+    try { resetRouterCaches(); } catch (e) { console.error('[router] 重置缓存失败:', e?.message || e); }
     /**
      * @type {import('fastify').FastifyInstance}
      */

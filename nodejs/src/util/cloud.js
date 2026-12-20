@@ -373,7 +373,7 @@ class CloudDrive {
         return [...videos, ...result.flat()];
       }
     } catch (e) {
-      console.log(e)
+      console.error('[cloud] 请求异常:', e?.message || e)
     }
   }
 
@@ -412,7 +412,7 @@ class CloudDrive {
       }
       return videos
     } catch (e) {
-      console.log(e)
+      console.error('[cloud] 请求异常:', e?.message || e)
     }
 
   }

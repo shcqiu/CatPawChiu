@@ -22,6 +22,10 @@ const FLAVORS = {
     },
 }
 
+/** 地址校验结果短缓存：同一 CMS/T4 每次列表/详情都做 DNS 解析太浪费，5 分钟内复用 */
+const SAFE_ADDR_TTL = 5 * 60 * 1000;
+const safeAddrCache = new Map();
+
 const EMPTY = {
     home: () => ({class: [], filters: {}, list: []}),
     category: () => ({page: 1, pagecount: 1, limit: 20, total: 0, list: []}),
@@ -42,7 +46,15 @@ export function createCmsSpider(name, address, flavor) {
 
     // 地址来自用户配置；与自定义源保持同一套 SSRF 策略（私网/环回按环境策略放行）
     async function checkedGet(params) {
-        await assertSafeUrl(address)
+        const now = Date.now();
+        const at = safeAddrCache.get(address);
+        if (!at || now - at > SAFE_ADDR_TTL) {
+            await assertSafeUrl(address);
+            safeAddrCache.set(address, now);
+            if (safeAddrCache.size > 512) {
+                safeAddrCache.delete(safeAddrCache.keys().next().value);
+            }
+        }
         return api.get('', {params})
     }
 

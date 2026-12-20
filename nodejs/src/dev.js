@@ -24,8 +24,9 @@ globalThis.catDartServerPort = () => {
 
 globalThis.DB_NAME = process.env.DB || '陌上尘'
 
-eval(await getWebsiteBundle());
-eval(await getDanmuBundle());
+// 开发态把前端 bundle 注入到本模块作用域（产物只写 globalThis，用 Function 等价且无需 eval）
+new Function(await getWebsiteBundle())();
+new Function(await getDanmuBundle())();
 
 import { start } from './index.js';
 

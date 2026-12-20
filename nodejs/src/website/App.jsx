@@ -39,12 +39,26 @@ import { SOURCE_GROUPS } from './source-groups.js';
 import './App.less'
 import refreshImg from './assets/qrcode_refresh.jpg'
 import {typeGroupKey, typeGroupLabel, typeFromApi} from './site-type.js';
+import {
+  PANSOU_CHANNELS, PANSOU_PLUGINS, PANSOU_CLOUD_TYPES, psoOpts,
+  LOGIN_SITE_KEYS, PAN_SITE_KEYS, PAN_LOGIN_KEYS, LOGIN_TAG_KEYS, TG_SITE_KEYS,
+  ADD_KINDS, KIND_LABELS,
+} from './constants.js';
 
 const { TabPane } = Tabs;
 
 const http = axios.create({
   baseURL: '/website',
 })
+
+// 管理令牌：跨设备访问时通过 ?token=xxx 打开配置页，令牌存到 sessionStorage，
+// 后续所有管理接口请求自动带 X-CatPaw-Token（本机回环访问无需令牌）。
+try {
+  const urlToken = new URLSearchParams(window.location.search).get('token')
+  if (urlToken) sessionStorage.setItem('catpawAdminToken', urlToken)
+  const adminToken = sessionStorage.getItem('catpawAdminToken')
+  if (adminToken) http.defaults.headers.common['X-CatPaw-Token'] = adminToken
+} catch (_) { /* 非浏览器环境/隐私模式忽略 */ }
 
 http.interceptors.response.use(function (response) {
   if (response.data?.code !== 0) {
@@ -1522,19 +1536,6 @@ function WebDavSync() {
   )
 }
 
-/** 「+ 添加」菜单项：七类都走独立的新增弹窗（CMS/T4/Emby 写采集站与服务器配置，其余走自定义源） */
-const ADD_KINDS = [
-  {key: 'cms',          label: 'CMS',        icon: 'cms', desc: '苹果CMS 采集接口'},
-  {key: 't4',           label: 'T4',         icon: 't4', desc: 'T4 采集接口'},
-  {key: 'emby',         label: 'Emby',       icon: 'emby', desc: 'Emby 媒体服务器'},
-  {key: 'alist',        label: 'Alist',      icon: 'alist', desc: 'Alist v3 网盘'},
-  {key: 'js-local',     label: '本地JS',      icon: 'js-local', desc: '上传/粘贴 JS，保存到本地目录即可播放'},
-  {key: 'js-external',  label: '外部JS',      icon: 'js-external', desc: '从 URL 导入 JS 并保存为本地站源'},
-];
-
-/** 「外部猫源」已从添加菜单下线，但历史条目的类型仍在库里，列表展示沿用旧名 */
-const KIND_LABELS = {...Object.fromEntries(ADD_KINDS.map(x => [x.key, x.label])), 'cat-external': '外部猫源'}
-
 /** 「+ 添加」彩色图标：统一 18px 视口，替代原来的字符符号 */
 const ADD_ICON_BODY = {
   cms: <><circle cx="12" cy="12" r="9" fill="#f5222d"/><circle cx="12" cy="12" r="3.6" fill="#fff"/></>,
@@ -1813,12 +1814,6 @@ function PanSiteSetting({api, checkApi, aggApi, cfg: def, onCancel, onSaved}) {
     </Form>
   )
 }
-
-/** 盘搜可选频道 / 插件 / 网盘类型（配置端可勾选） */
-const PANSOU_CHANNELS = "tgsearchers7,Aliyun_4K_Movies,yunpanx,yp123pan,yunpanxunlei,tianyifc,peccxinpd,gotopan,PanjClub,baicaoZY,MCPH02,MCPH03,bdwpzhpd,Q66Share,ucwpzy,shareAliyun,Quark_Movies,XiangxiuNBB,ucquark,xx123pan,yingshifenxiang123,zyfb123,Lsp115,taoxgzy,Channel_Shares_115,vip115hot,wp123zy,yunpan139,yunpan189,yunpanuc,yydf_hzl,leoziyuan,yoyokuakeduanju,TG654TG,QukanMovie,yeqingjie_GJG666,movielover8888_film3,Baidu_netdisk,D_wusun,FLMdongtianfudi,KaiPanshare,rjyxfx,PikPak_Share_Channel,newproductsourcing,QuarkFree,yunpanNB,kkdj001,xxzlzn,pxyunpanxunlei,jxwpzy,kuakedongman,xiangnikanj,solidsexydoll,guoman4K,zdqxm,kduanju,cilidianying,CBduanju,SharePanFilms,dzsgx,BooksRealm,douerpan,Netdisk_Movies,yunpanquark,ciliziyuanku,jzmm_123pan,wpan8,mqte5,regengguangya,regeng115,regeng123,yy80986098,pan_guangya,guangyapan_episode,guangya_hdhive,guangyapindao,quark_res,domgmingapk,dianying4k,tgbokee,ucshare,gokuapan,WFYSFX03,gimy100,gimy115iso,fcij5,xvth5,xuexiziliaobaibaoku,phzvip,jdbigdiscount,youxigs,zhoulanziyuan,seedhub_pro,jnjy_5,xxziliao,wpzyk,ruanjianfenxiang77,jpnd5,XunLeiPinDao,a123fxme,WPpindao,kuyupan,djya5,zh_vip,gdsharing,guangyaya2026,alyp_17362,baidyunpan,yunpans,rbzhwpzy,Panzi88com".split(',')
-const PANSOU_PLUGINS = "diduan,jutoushe,labi,libvio,lou1,susu,wanou,zhizhen,aipan,clxiong,djgou,duoduo,dyyj,dyyjpro,haitunsou,hdmoli,huban,jsnoteclub,lingjisp,meitizy,miosou,muou,nsgame,ouge,quarkres,quarktv,shandian,ting77,xiaokupan,yunsou,5266ys,btbtlb,cldi,clmao,cyg,duanjuw,dy4k,dygang,feikuai,gaoqing888,gying,hunhepan,ikantv,kkv,leso,melost,nyaa,panlian,pansearch,qqpd,quark4k,quarksoo,sousou,thepiratebay,weibo,xb6v,xiaoyu,xiaozhang,yingso,yulinshufa,yunso,zlxapp,zxzj,rrbt,u3c3".split(',')
-const PANSOU_CLOUD_TYPES = "quark,uc,aliyun,baidu,xunlei,tianyi,mobile,123,115,pikpak,magnet,ed2k".split(',')
-const psoOpts = arr => arr.map(x => ({label: x, value: x}))
 
 /** 盘搜：merged_by_type 架构，可选 TG 频道 / 搜索插件 / 网盘类型 */
 function PanSouSetting({api, onCancel, onSaved}) {
@@ -2632,20 +2627,13 @@ function Chevron({up}) {
   );
 }
 
-/** 站源显示名：<基础名> [分类]，基础名优先用自定义名 */
-/** 需要登录才有内容的站源：登录入口统一在「账号 → 站源账号」 */
-const LOGIN_SITE_KEYS = ['gying']
-// 需要登录 / Cookie 的源：配置入口已收进「账号」页，站源列表齿轮改为跳转到对应分类
-const PAN_SITE_KEYS = ['jying']
-const PAN_LOGIN_KEYS = []
-const LOGIN_TAG_KEYS = [...LOGIN_SITE_KEYS, ...PAN_LOGIN_KEYS]
-const TG_SITE_KEYS = ['tgchannel', 'tgsou', 'pansou']
 const gotoAccountTab = (tab, key) =>
   window.dispatchEvent(new CustomEvent('catpaw:goto-login', {detail: {tab, key}}))
 const accountTabOf = (key) =>
   TG_SITE_KEYS.includes(key) ? 'tg'
     : (LOGIN_SITE_KEYS.includes(key) || PAN_SITE_KEYS.includes(key)) ? 'site' : ''
 
+/** 站源显示名：<基础名> [分类]，基础名优先用自定义名 */
 const siteDisplayName = (site) => {
   const base = site.customName || site.defaultName || stripGroupSuffix(site.name);
   return `${base} [${site.group || '影视'}]`;

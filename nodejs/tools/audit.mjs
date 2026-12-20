@@ -1,8 +1,10 @@
 // 项目静态体检：import 解析、孤儿模块、导出符号引用、可疑残留
 import fs from 'node:fs';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 
-const ROOT = path.resolve('F:/CatPawOpen-main/nodejs');
+// 以脚本所在位置推导项目根，避免硬编码本机路径导致换机器就跑不了
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(ROOT, 'src');
 
 function walk(dir, out = []) {
@@ -61,15 +63,18 @@ const orphans = files
   .filter((p) => !importedBy.has(path.join(ROOT, p)));
 
 // 已下线的 key 残留
-const DEAD_KEYS = ['gying', 'jying', 'forum123', 'guangyaqsxy', 'qsxy123', 'panlian', '__panCfg', 'verifyCfg', 'PAN_ADAPTER'];
+// gying/jying 目前仍在用，不再列入；只保留确认已移除的 key
+const DEAD_KEYS = ['guangyaqsxy', 'qsxy123', '__panCfg', 'verifyCfg', 'PAN_ADAPTER'];
 const deadRefs = [];
 for (const f of files) {
   if (f.includes('extracted-douer/runtime.cjs')) continue;
   const code = fs.readFileSync(f, 'utf8');
   const lines = code.split('\n');
   lines.forEach((ln, i) => {
+    const codeLine = ln.trim();
+    if (!codeLine || codeLine.startsWith('//') || codeLine.startsWith('*') || codeLine.startsWith('/*')) return;
     for (const k of DEAD_KEYS) {
-      if (ln.includes(k)) deadRefs.push(`${rel(f)}:${i + 1}  ${k}  ::  ${ln.trim().slice(0, 90)}`);
+      if (ln.includes(k)) deadRefs.push(`${rel(f)}:${i + 1}  ${k}  ::  ${codeLine.slice(0, 90)}`);
     }
   });
 }

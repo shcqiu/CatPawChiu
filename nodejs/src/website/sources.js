@@ -176,67 +176,64 @@ async function checkConfigured(server) {
             return def;
         }
     };
+    // 原来是几十次串行 await，配置页首次打开要等所有 DB 读依次返回；这里一次性并发发起。
+    // 每个任务只写自己的 key（或最后统一 Object.assign），不会互相覆盖。
+    const readSafe = async (fn, fallback) => {
+        try { return await fn(); } catch (e) { return fallback; }
+    };
+    const [
+        domainResults, kvResults, tgchannel, tgsou, tgvideo, emby, ps, psites,
+        dudbFiles, jsFiles, t4, cms, gying, accountConfigured,
+    ] = await Promise.all([
+        Promise.all(Object.entries(DOMAIN_SOURCES).map(async ([id, src]) => (
+            [id, await readSafe(() => src.getUrls(server), [])]
+        ))),
+        Promise.all(SOURCES.filter((s) => s.form === 'key-value').map(async (s) => (
+            [s.key, await read(`/${s.key}`, {})]
+        ))),
+        read('/tgchannel', {}),
+        read('/tgsou', {}),
+        read('/tgvideo', {}),
+        read('/emby', {}),
+        read('/pansou', {}),
+        read('/pan-sites', {}),
+        readSafe(() => listDudbFiles(server), []),
+        readSafe(() => listJsFiles(server), []),
+        read('/t4', {}),
+        read('/cms', {}),
+        read('/gying', {}),
+        readSafe(() => siteAccountConfigured(server), {}),
+    ]);
+
     // 多域名源：真实域名来自各模块自身（代码内置默认 + DB 覆盖），不能只读 /{key}
-    for (const [id, src] of Object.entries(DOMAIN_SOURCES)) {
-        try {
-            const urls = await src.getUrls(server);
-            out[id] = Array.isArray(urls) && urls.length > 0;
-        } catch (e) {
-            out[id] = false;
-        }
+    for (const [id, urls] of domainResults) {
+        out[id] = Array.isArray(urls) && urls.length > 0;
     }
-    for (const s of SOURCES.filter(s => s.form === 'key-value')) {
-        const obj = await read(`/${s.key}`, {});
-        out[s.key] = Object.keys(obj || {}).length > 0;
+    for (const [key, obj] of kvResults) {
+        out[key] = Object.keys(obj || {}).length > 0;
     }
-    // 鉴权类网盘站（gying/jying/forum123）已随上游 runtime 下线，
-    // woniu/guanying 等由上游源自带、无独立配置面板，所以这里不再读这些 DB 路径
     // TG 系：TG搜 会并上 TG频道的频道池，所以任一边有频道就算已配置（否则误报「未配置」）
-    const tgchannel = await read('/tgchannel', {});
     const tgchannelReady = Boolean(String(tgchannel?.homeChannelUsername || '').trim()
         || String(tgchannel?.channelUsername || '').trim());
-    const tgsou = await read('/tgsou', {});
     out.tgsou = Boolean(String(tgsou?.channelUsername || '').trim()) || tgchannelReady;
     out.tgchannel = tgchannelReady;
-    const tgvideo = await read('/tgvideo', {});
     out.tgvideo = Boolean(String(tgvideo?.session || '').trim());
-    const emby = await read('/emby', {});
     out.emby = Array.isArray(emby?.servers) && emby.servers.length > 0;
     // 盘搜：兼容 pansou_url / url，配置后算已设置（频道插件留空走默认）
-    const ps = await read('/pansou', {});
     out.pansou = Boolean(String(ps?.pansou_url || ps?.url || '').trim());
-    // 网盘站：有 Cookie 或账号密码即算已配置
-    const psites = await read('/pan-sites', {});
+    // 网盘站：有 Cookie 或账号密码即算已配置（jying 聚影仍在用）
     for (const k of ['jying']) {
         const c = psites?.[k] || {};
         out[k] = Boolean(String(c.cookie || '').trim()
             || (String(c.username || '').trim() && String(c.password || '').trim()));
     }
-    // 本地DB：至少有一个合法 .db 文件才算已配置
-    try {
-        out.dudb = (await listDudbFiles(server)).length > 0;
-    } catch (e) {
-        out.dudb = false;
-    }
-    // 本地JS：至少有一个 .js 文件才算已配置
-    try {
-        out.localjs = (await listJsFiles(server)).length > 0;
-    } catch (e) {
-        out.localjs = false;
-    }
-    const t4 = await read('/t4', {});
+    out.dudb = Array.isArray(dudbFiles) && dudbFiles.length > 0;
+    out.localjs = Array.isArray(jsFiles) && jsFiles.length > 0;
     out.t4 = Array.isArray(t4?.list) && t4.list.length > 0;
-    const cms = await read('/cms', {});
     out.cms = Array.isArray(cms?.list) && cms.list.length > 0;
-    // 观影要账号密码都填了才算配置完成
-    const gying = await read('/gying', {});
     out.gying = Boolean(String(gying?.username || '').trim() && String(gying?.password || '').trim());
     // 「账号 → 站源账号」里的蜗牛 / 迷你影视 / 123社区 / 豆哔：口径与账号页一致
-    try {
-        Object.assign(out, await siteAccountConfigured(server));
-    } catch (e) {
-        // 读不到账号表不影响其它源
-    }
+    Object.assign(out, accountConfigured || {});
     return out;
 }
 

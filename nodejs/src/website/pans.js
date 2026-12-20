@@ -66,7 +66,9 @@ export const getCache = async (server) => {
 
 export const setCache = async (server, value) => {
   await server.db.push(`/pans/list`, value);
-  globalThis.Pans = value
+  // 重新走一遍 getCache 规范化（过滤非法 key、迁移旧名称、补齐新增网盘），
+  // 否则 PUT 传入不完整列表时 getPanName 等运行时读到的是未规范化数据
+  globalThis.Pans = await getCache(server);
 }
 
 export const removeCache = async (server) => {

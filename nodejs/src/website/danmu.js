@@ -4,6 +4,9 @@ import { findEpisodeNumber } from '../util/danmu-utils.js';
 // 内置弹幕服务的地址在运行时才算得准（端口/网卡），这里统一改写「内置」那一条
 import { withBuiltinDanmuUrls } from '../danmu/service.js';
 import {TIMEOUT_SHORT} from '../util/timeouts.js';
+import {safeJsonForScript, escapeInlineScript} from '../util/html-escape.js';
+import {getServiceConfig, getServiceBaseUrl} from '../danmu/config.js';
+import {CDN_TAGS} from './cdn.js';
 
 /** 弹幕配置兜底：宿主未注入 danmu、或配置里缺字段时不能让调用方拿到 undefined */
 const EMPTY_DANMU = {urls: [], autoPush: false}
@@ -30,11 +33,13 @@ export const removeCache = async (server) => {
 
 /** 剧名 → 手动选过的 animeId，自动匹配时优先复用（与上游源同一套做法） */
 const ANIME_PREF_TTL = 30 * 24 * 60 * 60 * 1000
+// node-json-db 以 / 分层，剧名里的 /（如「1/2次元」）会被拆成嵌套节点，必须编码成单段 key
+const animePrefKey = (name) => encodeURIComponent(String(name))
 
 export const getAnimePref = async (server, name) => {
   if (!name) return null
   try {
-    const obj = await server.db.getObjectDefault(`/danmu/animePref/${name}`, {})
+    const obj = await server.db.getObjectDefault(`/danmu/animePref/${animePrefKey(name)}`, {})
     if (!obj?.animeId || !obj?.ts) return null
     if (Date.now() - obj.ts > ANIME_PREF_TTL) return null
     return obj
@@ -45,7 +50,7 @@ export const getAnimePref = async (server, name) => {
 
 export const setAnimePref = async (server, name, animeId) => {
   if (!name || !animeId) return
-  await server.db.push(`/danmu/animePref/${name}`, {
+  await server.db.push(`/danmu/animePref/${animePrefKey(name)}`, {
     animeId: String(animeId),
     ts: Date.now(),
   })
@@ -84,6 +89,39 @@ const takePush = (ticket) => {
 const EMPTY_XML = '<?xml version="1.0" encoding="UTF-8"?><i/>'
 const isDanmuXml = (text) => typeof text === 'string' && /<i[\s>]/.test(text) && /<\/i\s*>/.test(text)
 const cleanControl = (text) => String(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+
+const originOfUrl = (raw) => {
+  try {
+    const u = new URL(String(raw || '').trim())
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
+    return u.origin
+  } catch (_) {
+    return ''
+  }
+}
+
+/**
+ * 弹幕推送/代理只允许访问「配置里启用的弹幕源」域名。
+ * 这两个接口对播放器/弹幕搜索页公开，如果不做白名单，任何人都能拿它当 SSRF 跳板。
+ */
+const isAllowedDanmuUrl = (raw, setting) => {
+  const origin = originOfUrl(raw)
+  if (!origin) return false
+  for (const item of (Array.isArray(setting?.urls) ? setting.urls : [])) {
+    if (!item || item.enabled === false) continue
+    if (originOfUrl(item.address) === origin || originOfUrl(item.loopback) === origin) return true
+  }
+  return false
+}
+
+/** 请求弹幕源并校验跳转后的最终地址仍在白名单内 */
+async function fetchDanmuSource(url, setting) {
+  if (!isAllowedDanmuUrl(url, setting)) throw new Error('弹幕地址不在已配置的弹幕源列表中')
+  const resp = await axios.get(url, {responseType: 'text', timeout: TIMEOUT_SHORT, maxRedirects: 3})
+  const finalUrl = resp.request?.res?.responseUrl || url
+  if (!isAllowedDanmuUrl(finalUrl, setting)) throw new Error('弹幕源跳转到了未授权地址')
+  return resp
+}
 
 export default async function danmu(fastify) {
   fastify.get('/setting', async (req, res) => {
@@ -127,7 +165,8 @@ export default async function danmu(fastify) {
       if (!url) {
         return res.send({code: 1, message: '缺少 url'})
       }
-      const resp = await axios.get(url, {responseType: 'text', timeout: TIMEOUT_SHORT})
+      const setting = await getCache(req.server)
+      const resp = await fetchDanmuSource(url, setting)
       const xml = cleanControl(resp.data || '')
       if (!isDanmuXml(xml)) {
         throw new Error('弹幕数据格式无效')
@@ -140,7 +179,8 @@ export default async function danmu(fastify) {
       const episodeNumber = req.body?.episodeNumber !== undefined
         ? Number(req.body.episodeNumber)
         : findEpisodeNumber(String(req.body?.episodeTitle || ''))
-      const local = new URL(`http://127.0.0.1:${req.server.address().port}/website/danmu/proxy`)
+      // 播放器可能在电视盒/手机上：推送地址必须用跨设备可达的地址，不能写死 127.0.0.1
+      const local = new URL(`${getServiceBaseUrl(await getServiceConfig(req.server), req.server)}/website/danmu/proxy`)
       local.searchParams.set('url', url)
       local.searchParams.set('ticket', ticket)
       if (req.body?.name) local.searchParams.set('name', req.body.name)
@@ -178,10 +218,11 @@ export default async function danmu(fastify) {
       const url = String(req.query?.url || '')
       if (!url) return res.send(EMPTY_XML)
 
+      const setting = await getCache(req.server)
       let raw = takePush(req.query?.ticket)
       if (!raw) {
         try {
-          const resp = await axios.get(url, {responseType: 'text', timeout: TIMEOUT_SHORT})
+          const resp = await fetchDanmuSource(url, setting)
           raw = resp.data
         } catch (e) {
           return res.send(EMPTY_XML)
@@ -190,7 +231,6 @@ export default async function danmu(fastify) {
       if (typeof raw !== 'string') return res.send(EMPTY_XML)
       raw = cleanControl(raw)
 
-      const setting = await getCache(req.server)
       const name = String(req.query?.name || '')
       const ctx = {
         title: name,
@@ -217,16 +257,12 @@ export default async function danmu(fastify) {
         <meta charset="utf-8">
         <title>弹幕搜索</title>
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <link rel="stylesheet" href="https://lib.baomitu.com/antd/5.25.0/reset.min.css">      </head>
+        ${CDN_TAGS}
+      </head>
       <body>
         <div id="app"></div>
-        <script crossorigin src="https://lib.baomitu.com/react/18.2.0/umd/react.production.min.js"></script>
-        <script crossorigin src="https://lib.baomitu.com/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
-        <script crossorigin src="https://lib.baomitu.com/axios/0.26.0/axios.min.js"></script>
-        <script crossorigin src="https://lib.baomitu.com/dayjs/1.10.8/dayjs.min.js"></script>
-        <script crossorigin src="https://lib.baomitu.com/antd/5.25.0/antd.min.js"></script>
-        <script>window.__INITIAL_KEYWORD__=${JSON.stringify(keyword)};</script>
-        <script>${globalThis.danmuBundle || ''}</script>
+        <script>window.__INITIAL_KEYWORD__=${safeJsonForScript(keyword)};</script>
+        <script>${escapeInlineScript(globalThis.danmuBundle || '')}</script>
       </body>
     </html>
     `)

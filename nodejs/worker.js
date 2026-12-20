@@ -11,9 +11,11 @@ export default {
     }
     const base64Credentials = authHeader.split(' ')[1];
     const credentials = atob(base64Credentials);
-    console.log('credentials', credentials)
     const [username, password] = credentials.split(':');
-    if (username !== 'a' || password !== 'b') {
+    // 凭据从环境变量读取，未配置时一律拒绝（不再硬编码弱口令 a:b，也不打印明文）
+    const expectedUser = env?.ADMIN_USER || '';
+    const expectedPass = env?.ADMIN_PASS || '';
+    if (!expectedUser || !expectedPass || username !== expectedUser || password !== expectedPass) {
       return new Response('Invalid credentials', {
         status: 401,
         headers: {

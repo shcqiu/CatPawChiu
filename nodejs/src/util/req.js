@@ -16,12 +16,13 @@ const strictHttpsAgent = new https.Agent({...AGENT_OPTS, rejectUnauthorized: tru
 /** 兜底：只对「证书确实有问题」的站点降级，且先在内存里记住，避免每次请求都白失败一轮 */
 const relaxedHttpsAgent = new https.Agent({...AGENT_OPTS, rejectUnauthorized: false});
 
-/** 按需白名单：环境变量 CATPAW_TLS_RELAX_HOSTS=host1,host2 可预置 */
-const relaxedHosts = new Set(
+/** 按需白名单：环境变量 CATPAW_TLS_RELAX_HOSTS=host1,host2 可预置（时间戳 0 = 永久） */
+const relaxedHosts = new Map(
     String(process.env.CATPAW_TLS_RELAX_HOSTS || '')
         .split(',')
         .map((x) => x.trim().toLowerCase())
         .filter(Boolean)
+        .map((h) => [h, 0])
 );
 
 const TLS_CERT_CODES = new Set([
@@ -54,13 +55,20 @@ function isCertError(error) {
 
 /** 该主机是否已经进入宽松名单（供排查/测试） */
 export function isRelaxedHost(host) {
-    return relaxedHosts.has(String(host || '').toLowerCase());
+    const at = relaxedHosts.get(String(host || '').toLowerCase());
+    if (at === undefined) return false;
+    if (at === 0) return true; // 环境变量显式预置的主机不受 TTL 限制
+    if (Date.now() - at > RELAXED_HOST_TTL) {
+        relaxedHosts.delete(String(host || '').toLowerCase());
+        return false;
+    }
+    return true;
 }
 
-/** 手动加入宽松名单 */
+/** 手动加入宽松名单（永久，等同环境变量预置） */
 export function allowRelaxedHost(host) {
     const h = String(host || '').toLowerCase();
-    if (h) relaxedHosts.add(h);
+    if (h) relaxedHosts.set(h, 0);
 }
 
 const req = _axios.create({
@@ -71,11 +79,15 @@ const req = _axios.create({
     proxy: false,
 });
 
+// 证书降级只在一段时间内有效，过期后重新走严格校验，避免一次证书异常永久放宽该主机
+const RELAXED_HOST_TTL = 10 * 60 * 1000;
+const isRelaxed = isRelaxedHost;
+
 // 已在白名单里的主机直接走宽松 agent
 req.interceptors.request.use((config) => {
     if (config?.httpsAgent) return config;
     const host = hostOf(config);
-    if (host && relaxedHosts.has(host)) config.httpsAgent = relaxedHttpsAgent;
+    if (host && isRelaxed(host)) config.httpsAgent = relaxedHttpsAgent;
     return config;
 });
 
@@ -88,7 +100,7 @@ req.interceptors.response.use(null, async (error) => {
     if (!config || config.__tlsFallback || !isCertError(error)) throw error;
     if (config.data && typeof config.data?.pipe === 'function') throw error; // 流式请求不重试
     const host = hostOf(config);
-    if (host) relaxedHosts.add(host);
+    if (host) relaxedHosts.set(host, Date.now());
     return req.request({...config, __tlsFallback: true, httpsAgent: relaxedHttpsAgent});
 });
 

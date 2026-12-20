@@ -23,6 +23,9 @@ const unpack = (body) => {
   return {data: body, at: 0};
 };
 
+// 配置库可能含大量 TMS/T4/偏好，超过 fastify 默认 1MB 上限，导入接口单独放宽到 32MB
+const BACKUP_BODY_LIMIT = 32 * 1024 * 1024;
+
 export default async function backup(fastify) {
   fastify.get('/', async (req, res) => {
     // 配置库全量导出；仅排除导入前自动生成的本地快照，避免备份越滚越大。
@@ -41,7 +44,7 @@ export default async function backup(fastify) {
     }, null, 2));
   });
 
-  fastify.put('/', async (req, res) => {
+  fastify.put('/', {bodyLimit: BACKUP_BODY_LIMIT}, async (req, res) => {
     let parsed;
     try {
       parsed = unpack(req.body);

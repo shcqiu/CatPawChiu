@@ -1,6 +1,7 @@
 import axios from 'axios';
 import {emptyStatus, spaceText, staleStatus} from './pan-info.js';
 import {TIMEOUT_FAST, TIMEOUT_NORMAL} from '../util/timeouts.js';
+import {safeJsonForScript, escapeHtml} from '../util/html-escape.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
 
@@ -103,7 +104,7 @@ export default async function pan123(fastify) {
         validateStatus: () => true, proxy: false, headers: {Accept: 'application/json'}});
       const url = normalizeOAuthUrl(r.data?.text || r.data?.data?.oauth_url || r.data?.oauth_url);
       if (r.status >= 400 || !url) throw new Error(remoteError(r.data, `OpenList 授权请求失败：${r.status}`));
-      res.type('text/html; charset=utf-8').send(`<!doctype html><meta charset="utf-8"><title>正在连接授权服务</title><p>正在跳转到 123 云盘授权页…</p><script>location.replace(${JSON.stringify(url)});</script><p><a href="${url.replace(/"/g, '&quot;')}">点此继续</a></p>`);
+      res.type('text/html; charset=utf-8').send(`<!doctype html><meta charset="utf-8"><title>正在连接授权服务</title><p>正在跳转到 123 云盘授权页…</p><script>location.replace(${safeJsonForScript(url)});</script><p><a href="${escapeHtml(url)}">点此继续</a></p>`);
     } catch (e) { res.code(500).type('text/html; charset=utf-8').send(`授权启动失败：${String(e?.message || e).replace(/[<>&]/g, '')}`); }
   });
   fastify.post('/oauth/openlist/refresh', async (req, res) => {
@@ -127,7 +128,7 @@ export default async function pan123(fastify) {
       const url = normalizeOAuthUrl(d.oauth_url || d.oauthUrl);
       if (r.status >= 400 || r.data?.success === false || !sessionId || !url) throw new Error(remoteError(r.data, 'LitePan 授权启动失败'));
       await setCache(req.server, 'litepan_oauth_session_id', sessionId);
-      res.type('text/html; charset=utf-8').send(`<!doctype html><meta charset="utf-8"><title>正在连接授权服务</title><p>正在跳转到 123 云盘授权页…</p><script>location.replace(${JSON.stringify(url)});</script><p><a href="${url.replace(/"/g, '&quot;')}">点此继续</a></p>`);
+      res.type('text/html; charset=utf-8').send(`<!doctype html><meta charset="utf-8"><title>正在连接授权服务</title><p>正在跳转到 123 云盘授权页…</p><script>location.replace(${safeJsonForScript(url)});</script><p><a href="${escapeHtml(url)}">点此继续</a></p>`);
     } catch (e) { res.code(500).type('text/html; charset=utf-8').send(`授权启动失败：${String(e?.message || e).replace(/[<>&]/g, '')}`); }
   });
   fastify.get('/oauth/litepan/status/latest', async (req, res) => {

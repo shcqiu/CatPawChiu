@@ -29,12 +29,17 @@ export function embyLog(tag, err, extra) {
     } catch (e) {
         // ignore
     }
+    // 异步写文件：同步 IO 会阻塞正在处理的播放/详情请求
     try {
-        if (fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > LOG_MAX) {
-            const buf = fs.readFileSync(LOG_FILE, 'utf8').split('\n').slice(-300).join('\n');
-            fs.writeFileSync(LOG_FILE, buf, 'utf8');
-        }
-        fs.appendFileSync(LOG_FILE, line, 'utf8');
+        fs.promises.stat(LOG_FILE).then((st) => {
+            if (st.size <= LOG_MAX) return null;
+            return fs.promises.readFile(LOG_FILE, 'utf8').then((text) => {
+                const tail = text.split('\n').slice(-300).join('\n');
+                return fs.promises.writeFile(LOG_FILE, tail, 'utf8');
+            });
+        }).catch(() => {}).finally(() => {
+            fs.promises.appendFile(LOG_FILE, line, 'utf8').catch(() => {});
+        });
     } catch (e) {
         // 日志失败不能影响业务
     }

@@ -27,7 +27,7 @@ import { extractTitle, findEpisodeNumber, findSeasonNumber } from './util/danmu-
 import { transformDanmu } from './util/danmu-transform.js';
 // 弹幕自动推送：跨设备可用的对外地址 + 主服务端口（danmu-proxy 挂在主服务上）
 import {getIPAddress} from './util/network.js';
-import {getMainServerPort} from './danmu/config.js';
+import {getMainServerPort, getServiceConfig} from './danmu/config.js';
 import {getCache as getT4} from "./website/t4.js";
 import T4Factory from "./spider/video/t4.js";
 import {getCache as getCMS} from "./website/cms.js";
@@ -251,6 +251,17 @@ const buildSpiders = async (server) => {
       api: createSpiderHealthApi(String(spider?.meta?.key || 'unknown'), spider.api, spider.meta),
     }))
 }
+
+/** 弹幕配置短缓存：onSend 每次 detail/play 都读 DB，1.5 秒内复用，改配置后最多延迟 1.5 秒 */
+const DANMU_SETTING_TTL = 1500;
+let danmuSettingCache = null;
+const getDanmuSettingCached = async (server) => {
+    const now = Date.now();
+    if (danmuSettingCache && now - danmuSettingCache.at < DANMU_SETTING_TTL) return danmuSettingCache.value;
+    const value = await getDanmuSetting(server);
+    danmuSettingCache = {at: now, value};
+    return value;
+};
 
 const getSpiders = async (server, force = false) => {
     const now = Date.now();
@@ -579,6 +590,26 @@ const buildDanmuCtx = ({vodName, episodeNumber, episodeTitle, source, videoDurat
 });
 
 /**
+ * 重置模块级缓存。宿主 stop() 后再 start() 会新建 fastify 实例与 JsonDB，
+ * 但模块级缓存仍指向旧实例，必须在每次 start 时清掉。
+ */
+export const resetRouterCaches = () => {
+    spiderCache = null;
+    spiderCacheAt = 0;
+    dynamicRoutes.clear();
+    danmuInfo.clear();
+    lastDanmu.at = 0;
+    lastDanmu.name = '';
+    lastDanmu.episodeNumber = '';
+    lastDanmu.matched = '';
+    lastDanmu.sourceName = '';
+    lastDanmu.count = 0;
+    lastDanmu.error = '';
+    clearJsDirCache();
+    danmuSettingCache = null;
+};
+
+/**
  * A function to initialize the router.
  *
  * @param {Object} fastify - The Fastify instance
@@ -831,7 +862,9 @@ export default async function router(fastify, {db, config: serverConfig}) {
                     const {config, savedSites, groupOrder} = await buildConfig()
                     // 同一套逻辑，只是按保存列表里的 enable 过滤（停用的源不下发客户端）
                     config.video.sites = buildVideoSiteList(config.video.sites, savedSites, {respectEnable: true, groupOrder})
-                    config.video.danmuSearchUrl = `http://127.0.0.1:${_request.server.address().port}/website/danmu/fe`
+                    // 用跨设备可达的对外地址，而不是写死 127.0.0.1（电视盒/手机上 127 指向设备自身）
+                    const svcCfg = await getServiceConfig(_request.server).catch(() => ({}));
+                    config.video.danmuSearchUrl = `${danmuInjectBase({service: svcCfg}, _request.server)}/website/danmu/fe`
 
                     reply.send(config);
                 }
@@ -1064,17 +1097,20 @@ export default async function router(fastify, {db, config: serverConfig}) {
         // 路由里用 res.send() 没 return 时，fastify 会以 undefined payload 再走一遍钩子，
         // 这里必须放行，否则 JSON.parse(undefined) 会抛错并让进程崩在 writeHead
         if (typeof payload !== 'string') return payload
+        // 一次解析贯穿形状巡检与弹幕注入，避免同一段 JSON 在 detail 上解析两遍
+        let parsed = null;
+        try { parsed = JSON.parse(payload) } catch (_) { /* 非 JSON / 空壳降级响应 */ }
         // detail 形状巡检：只记录异常，绝不改写响应。
         // 站源形态差异很大（网盘 token / 自定义协议 / 空壳降级都合法），
         // 一旦在这里动 payload，很容易把本来能播的源改成不能播。
-        if (url.endsWith('/detail')) {
+        if (url.endsWith('/detail') && parsed) {
             try {
-                recordVodShape(actionOf(request), JSON.parse(payload))
+                recordVodShape(actionOf(request), parsed)
             } catch (_) { /* 非 JSON 或空壳降级响应不记录 */ }
         }
         try {
             // 这里做弹幕自动推送
-            const danmuSetting = await getDanmuSetting(request.server)
+            const danmuSetting = await getDanmuSettingCached(request.server)
             if (danmuSetting?.autoPush) {
                 // 直播等站点不注入「剧集弹幕」：直播没有分集概念，拿直播间名去匹配剧集只会空跑一轮搜索。
                 // excludeSites 同时支持中文分组名、英文别名和裸 key（见 danmuExcluded）。
@@ -1087,8 +1123,8 @@ export default async function router(fastify, {db, config: serverConfig}) {
 
                 if (url.endsWith('/detail')) {
                     // 调用detail接口时先把剧集信息存下来（被排除的站点不必建映射）
-                    if (excluded) return payload
-                    const data = JSON.parse(payload)
+                    if (excluded || !parsed) return payload
+                    const data = parsed
                     const vodInfo = data?.list?.[0]
                     if (!vodInfo?.vod_play_from || !vodInfo?.vod_play_url) return payload
                     pruneDanmu()
@@ -1113,10 +1149,11 @@ export default async function router(fastify, {db, config: serverConfig}) {
                     })
                 }
                 if (url.endsWith('/play')) {
-                    if (excluded) return payload
-                    const data = JSON.parse(payload)
+                    if (excluded || !parsed) return payload
+                    const data = parsed
                     if ((data.url || data.url?.length || data.urls?.length) && !data?.extra?.danmaku) {
-                        const key = `${request.body.flag}_${request.body.id}`
+                        const reqBody = request.body || {};
+                        const key = `${reqBody.flag}_${reqBody.id}`
                         let episodeInfo = danmuInfo.get(key)
                         if (!episodeInfo && process.env.CATPAW_VERBOSE === '1') {
                             // 失配诊断：detail 建档与 play 查询的 key 必须字符串一致

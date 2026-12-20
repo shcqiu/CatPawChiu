@@ -164,7 +164,7 @@ async function clearSaveDir() {
                 drive_id: user.drive.resource_drive_id,
                 file_id: item.file_id,
             });
-            console.log(del);
+            /* 删除结果无需打印 */
         }
     }
 }
@@ -203,7 +203,7 @@ async function createSaveDir(clean) {
                     parent_file_id: 'root',
                     type: 'folder',
                 });
-                console.log(create);
+                /* 创建结果无需打印 */
                 if (create.file_id) {
                     saveDirId = create.file_id;
                 }

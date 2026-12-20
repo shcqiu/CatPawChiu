@@ -61,9 +61,10 @@ async function readBackupFile(server) {
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 
 /** 只补缺失键；已存在的空字符串代表主动退出，绝不覆盖 */
-function fillMissing(local, backup) {
-    if (!isObj(local) || local === null) return {value: backup, changed: true};
+export function fillMissing(local, backup) {
+    // 数组必须先于「非对象」判断：isObj 已排除数组，否则数组会被 backup 整组覆盖
     if (Array.isArray(local)) return {value: local, changed: false};
+    if (!isObj(local) || local === null) return {value: backup, changed: true};
     const out = {...local};
     let changed = false;
     for (const [k, v] of Object.entries(backup || {})) {

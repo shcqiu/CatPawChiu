@@ -16,10 +16,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {TIMEOUT_LONG} from '../../util/timeouts.js';
+import {mapLimit as safeMapLimit} from '../../util/limit.js';
 
-/* 临时排查日志：记录 play 与代理每层命中情况，超过 1MB 自动截断 */
+/* 排查日志：默认关闭（热路径上同步写文件会阻塞推流），需要时设 CATPAW_MANKO_DEBUG=1 */
+const DEBUG_ON = String(process.env.CATPAW_MANKO_DEBUG || '') === '1';
 const DEBUG_LOG = path.join(os.tmpdir(), 'manko-proxy-debug.log');
 function dbg(tag, data) {
+    if (!DEBUG_ON) return;
     try {
         if (fs.existsSync(DEBUG_LOG) && fs.statSync(DEBUG_LOG).size > 1024 * 1024) fs.writeFileSync(DEBUG_LOG, '');
         fs.appendFileSync(DEBUG_LOG, `[${new Date().toISOString()}] ${tag} ${JSON.stringify(data || {})}\n`);
@@ -96,13 +99,13 @@ FILTERS.idx_actor = [
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const toPage = (v) => Math.max(1, Number.parseInt(v, 10) || 1);
 const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
-/** 串行并发执行，limit 控制最大并发 */
+/** 复用 util/limit 的并发上限；它返回 {ok,value} 包裹，这里还原成原来的「直接返回值/抛错」语义 */
 async function mapLimit(items, limit, fn) {
-    const out = new Array(items.length);
-    let i = 0;
-    const worker = async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); } };
-    await Promise.all(Array.from({length: Math.min(limit, items.length)}, worker));
-    return out;
+    const rs = await safeMapLimit(items, limit, fn);
+    return rs.map((r) => {
+        if (!r.ok) throw r.error;
+        return r.value;
+    });
 }
 /** 选集集名去掉分隔符 $ # */
 const epName = (s) => clean(s).replace(/[$#]/g, ' ').trim();

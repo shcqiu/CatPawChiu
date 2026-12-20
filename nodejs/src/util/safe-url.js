@@ -4,12 +4,16 @@
  * 之前 emby.js / custom-source.js 会拿配置里（甚至远端清单里）的地址直接发请求，
  * 于是「一次 PUT 配置 + 一次 /config」就能让服务端去读内网、读本机管理接口。
  *
- * 现行策略（2026-12-06 收敛，优先不影响正常使用）：
+ * 策略：
  *   - 协议只允许 http / https；
- *   - 环回（127/8、::1）与 RFC1918 私网默认放行：Emby / Alist / 局域网 NAS 与手机扫码都要用；
- *   - 只拦 link-local（169.254/16、fe80::/10，含云元数据 169.254.169.254）、组播与未指定地址。
+ *   - 默认策略 DEFAULT_POLICY 允许私网与环回（Emby / Alist / 局域网 NAS 与手机扫码都要用），
+ *     调用方可在高风险入口显式传 {allowPrivate:false, allowLoopback:false} 收紧
+ *     （如弹幕 push/proxy、dudb m3u8 代理、gulu 代理）；
+ *   - 始终拦截 link-local（169.254/16、fe80::/10，含云元数据 169.254.169.254）、组播与未指定地址；
+ *   - 环境变量 CATPAW_ALLOW_LOOPBACK_TARGETS=0 可全局关闭环回放行。
  *
- * 说明：上游 30x 重定向不再额外拦截，保持与原实现一致。
+ * 已知限制：本校验先 DNS 解析再交给 HTTP 客户端重新解析，仍存在 DNS rebinding 窗口；
+ * 高风险入口应配合域名白名单（见 website/danmu.js 的弹幕源白名单）使用。
  */
 import {lookup} from 'node:dns/promises';
 import net from 'node:net';
@@ -71,7 +75,7 @@ function deny(message) {
 export async function assertSafeUrl(raw, policy = {}) {
     const opts = {...DEFAULT_POLICY, ...policy};
     const allowPrivate = !!opts.allowPrivate;
-    // 环回默认拦截；本机自建的 Emby/Alist 可用 CATPAW_ALLOW_LOOPBACK_TARGETS=1 显式放行
+    // 环回默认放行（局域网 Emby/Alist 等场景）；可用 CATPAW_ALLOW_LOOPBACK_TARGETS=0 全局关闭
     const allowLoopback = opts.allowLoopback === undefined
         ? process.env.CATPAW_ALLOW_LOOPBACK_TARGETS !== '0'
         : !!opts.allowLoopback;
