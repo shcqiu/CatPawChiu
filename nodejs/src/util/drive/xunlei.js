@@ -127,7 +127,20 @@ async function securityToken(server, token) {
     }
 }
 
-async function panGet(server, path, params, action) {
+const isAuthError = (data) => {
+    const code = Number(data?.error_code || 0);
+    return code === 16 || /unauthenticated|重新登录/i.test(String(data?.error || data?.error_description || ''));
+};
+
+/** 验证码失效：error_code 9 / captcha_invalid（迅雷风控前置校验没过） */
+const isCaptchaError = (data) => {
+    const code = Number(data?.error_code || 0);
+    return code === 9 || /captcha_invalid|验证码无效|captcha_sign/i.test(
+        String(data?.error || data?.error_description || '')
+    );
+};
+
+async function panGet(server, path, params, action, {retry = true} = {}) {
     const token = await accessToken(server);
     if (!token) throw new Error('迅雷云盘未登录');
     const s = await state(server);
@@ -144,13 +157,14 @@ async function panGet(server, path, params, action) {
         params,
         timeout: TIMEOUT_LONG,
     });
+    // 风控前置校验没过时，先补一次 USER_SECURITY_TOKEN 再重试：
+    // drive 接口要求先拿到该 token，否则一律 captcha_invalid
+    if (retry && isCaptchaError(r.data)) {
+        await securityToken(server, token);
+        return panGet(server, path, params, action, {retry: false});
+    }
     return {status: r.status, data: r.data || {}};
 }
-
-const isAuthError = (data) => {
-    const code = Number(data?.error_code || 0);
-    return code === 16 || /unauthenticated|重新登录/i.test(String(data?.error || data?.error_description || ''));
-};
 
 export default {
     meta: {key: 'xunlei', name: '迅雷云盘', root: ''},
@@ -187,6 +201,9 @@ export default {
 
         if (r.status === 401 || isAuthError(r.data)) {
             throw new Error('迅雷云盘登录已失效，请重新短信登录');
+        }
+        if (isCaptchaError(r.data)) {
+            throw new Error('迅雷云盘风控校验未通过（captcha_invalid），请稍后重试或重新登录');
         }
         if (r.status >= 400) {
             throw new Error(`迅雷云盘目录获取失败：${r.status} ${brief(r.data, 120)}`);

@@ -92,7 +92,7 @@ export default {
                 }
                 if (ok) classes.push({type_id: encRoot(pan), type_name: categoryName(pan)});
             }
-            res.send({class: classes, list: []});
+            return res.send({class: classes, list: []});
         });
 
         fastify.post('/category', async (req, res) => {
@@ -102,7 +102,7 @@ export default {
             const fid = parsed.kind === 'root' ? (ADAPTERS[parsed.pan].meta.root || '') : parsed.fid;
             try {
                 const {items, total} = await listDir(req.server, parsed.pan, fid, page);
-                res.send({
+                return res.send({
                     page,
                     pagecount: total > page * 100 ? page + 1 : page,
                     limit: 100,
@@ -111,7 +111,7 @@ export default {
                 });
             } catch (e) {
                 console.warn('[mycloud] category', parsed.pan, e.message);
-                res.send({page: 1, pagecount: 1, list: []});
+                return res.send({page: 1, pagecount: 1, list: []});
             }
         });
 
@@ -133,7 +133,7 @@ export default {
                 }
             }
 
-            res.send({
+            return res.send({
                 list: [{
                     vod_id: req.body.id,
                     vod_name: parsed.name,
@@ -156,19 +156,19 @@ export default {
                     name: parsed.name,
                     pickcode: parsed.extra,
                 });
-                res.send({
+                return res.send({
                     parse: 0,
                     url: ['原画', url],
                     header: headers || {},
                 });
             } catch (e) {
                 console.warn('[mycloud] play', parsed.pan, e.message);
-                res.send({parse: 0, url: [], error: e.message});
+                return res.send({parse: 0, url: [], error: e.message});
             }
         });
 
         fastify.post('/search', async (req, res) => {
-            res.send({page: 1, pagecount: 1, list: []});
+            return res.send({page: 1, pagecount: 1, list: []});
         });
 
         /** 调试：?pan=quark&fid=... 直接看某盘目录原始结果 */
@@ -181,9 +181,9 @@ export default {
                 if (!ready) return res.send({code: 1, message: `${panName(pan)}未登录`});
                 const fid = String(req.query?.fid ?? ad.meta.root ?? '');
                 const r = await ad.list(req.server, fid, 1);
-                res.send({code: 0, data: {pan, fid, total: r.total, items: r.items.slice(0, 30)}});
+                return res.send({code: 0, data: {pan, fid, total: r.total, items: r.items.slice(0, 30)}});
             } catch (e) {
-                res.send({code: 1, message: e.message});
+                return res.send({code: 1, message: e.message});
             }
         });
     },
