@@ -38,7 +38,6 @@ import siteAccounts from "./site-accounts.js";
 import cfgPlugins from "./spider-cfg.js";
 import credentials, {backupCredentialsFile} from "./credentials.js";
 import p3 from "./p3.js";
-import {canAccessAdmin, getAdminToken, isPublicWebsiteRoute} from "../util/admin-auth.js";
 import {escapeInlineScript} from "../util/html-escape.js";
 import {CDN_TAGS} from "./cdn.js";
 
@@ -52,23 +51,6 @@ function scheduleCredentialBackup(server) {
 }
 
 export default async function website(fastify) {
-  // 管理面访问控制：/website/* 默认只允许本机回环，跨设备需带 CATPAW_ADMIN_TOKEN
-  // （播放器/弹幕搜索页必需的少量接口在 isPublicWebsiteRoute 白名单里）。
-  fastify.addHook('onRequest', async (request, reply) => {
-    try {
-      const pathname = String(request.url || '').split('?')[0];
-      if (!pathname.startsWith('/website')) return;
-      if (canAccessAdmin(request)) return;
-      if (isPublicWebsiteRoute(request.method, pathname)) return;
-      const hint = getAdminToken()
-        ? '管理令牌无效或缺失（请携带 X-CatPaw-Token 或 ?token=）'
-        : '配置中心默认仅允许本机访问；跨设备访问请先设置环境变量 CATPAW_ADMIN_TOKEN 并携带令牌';
-      return reply.code(401).send({code: 401, message: hint});
-    } catch (e) {
-      request.log?.warn?.({err: e}, 'admin auth hook failed');
-    }
-  });
-
   // 任何登录/凭证写入成功后，1.5 秒内把凭证快照落到 catpaw_data 根目录
   fastify.addHook('onResponse', (request, reply, done) => {
     try {

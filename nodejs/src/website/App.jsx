@@ -51,15 +51,6 @@ const http = axios.create({
   baseURL: '/website',
 })
 
-// 管理令牌：跨设备访问时通过 ?token=xxx 打开配置页，令牌存到 sessionStorage，
-// 后续所有管理接口请求自动带 X-CatPaw-Token（本机回环访问无需令牌）。
-try {
-  const urlToken = new URLSearchParams(window.location.search).get('token')
-  if (urlToken) sessionStorage.setItem('catpawAdminToken', urlToken)
-  const adminToken = sessionStorage.getItem('catpawAdminToken')
-  if (adminToken) http.defaults.headers.common['X-CatPaw-Token'] = adminToken
-} catch (_) { /* 非浏览器环境/隐私模式忽略 */ }
-
 http.interceptors.response.use(function (response) {
   if (response.data?.code !== 0) {
     if (!response.config?.skipErrorToast) message.error(response.data?.message || '请求失败');

@@ -1,6 +1,5 @@
 /**
  * P0/P1/P2 改动的关键回归测试：
- *   - 管理面鉴权与白名单
  *   - <script> 上下文转义
  *   - 凭证恢复的数组/空串语义
  *   - 分片 Range 边界与响应头白名单
@@ -8,32 +7,10 @@
  */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {canAccessAdmin, isLoopbackRequest, isPublicWebsiteRoute} from '../src/util/admin-auth.js';
 import {safeJsonForScript, escapeInlineScript, escapeHtml} from '../src/util/html-escape.js';
 import {fillMissing} from '../src/website/credentials.js';
 import {parseRange, pickResponseHeaders} from '../src/util/smart-chunk.js';
 import {parseMultipart} from '../src/util/multipart.js';
-
-test('管理面：回环放行，非回环必须带令牌', () => {
-    assert.equal(isLoopbackRequest({ip: '127.0.0.1'}), true);
-    assert.equal(isLoopbackRequest({ip: '::ffff:192.168.1.9'}), false);
-    const old = process.env.CATPAW_ADMIN_TOKEN;
-    process.env.CATPAW_ADMIN_TOKEN = 'secret-token';
-    try {
-        assert.equal(canAccessAdmin({ip: '192.168.1.9', headers: {'x-catpaw-token': 'secret-token'}}), true);
-        assert.equal(canAccessAdmin({ip: '192.168.1.9', headers: {}, query: {token: 'wrong'}}), false);
-    } finally {
-        if (old === undefined) delete process.env.CATPAW_ADMIN_TOKEN;
-        else process.env.CATPAW_ADMIN_TOKEN = old;
-    }
-});
-
-test('管理面：仅弹幕播放器接口在白名单内', () => {
-    assert.equal(isPublicWebsiteRoute('GET', '/website/danmu/fe'), true);
-    assert.equal(isPublicWebsiteRoute('POST', '/website/danmu/push'), true);
-    assert.equal(isPublicWebsiteRoute('POST', '/website/danmu/setting'), false);
-    assert.equal(isPublicWebsiteRoute('POST', '/website/backup'), false);
-});
 
 test('safeJsonForScript 阻断 </script> 闭合', () => {
     const out = safeJsonForScript({keyword: '</script><script>alert(1)</script>'});
