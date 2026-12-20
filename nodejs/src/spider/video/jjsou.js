@@ -17,6 +17,7 @@
 import axios from 'axios';
 import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey} from '../../util/pan.js';
 import {TIMEOUT_LONG, TIMEOUT_SHORT} from '../../util/timeouts.js';
+import {sortFolders} from '../../util/folder-sort.js';
 
 const API_DEFAULT = 'https://jjsou.jjsou.com/api/search';
 const SITE = 'https://www.jjsou.com/';
@@ -126,10 +127,11 @@ async function searchBuckets(kw) {
     return null;
 }
 
-function makeFolder(name, links, scope, remarks) {
+function makeFolder(name, links, scope, remarks, sortName = '') {
     return {
         vod_id: encodeId({name, links, scope}),
         vod_name: name,
+        sort_name: sortName,
         vod_remarks: remarks,
         vod_tag: 'folder',
         vod_content: `JJ搜：${links.length} 条资源`,
@@ -165,6 +167,7 @@ async function search(inReq) {
         if (!added) break;
     }
     if (mixed.length) list.push(makeFolder(wd, mixed, 'all', `共 ${mixed.length} 条资源`));
+    const agg = mixed.length ? list[0] : null;
 
     for (const key of keys) {
         const arr = buckets[key];
@@ -181,9 +184,10 @@ async function search(inReq) {
         }
         if (!entries.length) continue;
         const name = panNames.find((p) => p.key === entries[0].pan)?.name || key;
-        list.push(makeFolder(wd, entries, key, `共 ${entries.length} 条${name}链接`));
+        list.push(makeFolder(wd, entries, key, `共 ${entries.length} 条${name}链接`, name));
     }
-    return {page: 1, pagecount: 1, limit: list.length, total: list.length, list};
+    // 文件夹统一排序：综合置顶，其余网盘分组按名称自然排序
+    return {page: 1, pagecount: 1, limit: list.length, total: list.length, list: sortFolders(list, {pinFirst: (it) => it === agg})};
 }
 
 function withTimeout(promise, ms) {
@@ -211,7 +215,7 @@ async function category(inReq) {
             vod_content: `JJ搜结果：${url}`,
         });
     }
-    return {page: 1, pagecount: 1, limit: list.length, total: list.length, list};
+    return {page: 1, pagecount: 1, limit: list.length, total: list.length, list: sortFolders(list)};
 }
 
 async function detail(inReq) {

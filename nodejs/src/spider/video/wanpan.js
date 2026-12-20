@@ -14,6 +14,7 @@
  */
 import req from '../../util/req.js';
 import {play as panPlay, getPanInfos} from '../../util/pan.js';
+import {sortFolders} from '../../util/folder-sort.js';
 
 // 2026-12-09: 上游从裸 IP 改为可配置——默认仍用原地址，但支持在 /wanpan 里配置
 //   {url: "http://...", urls: ["主", "备"]} 或分离字段 wanpan_url。
@@ -165,7 +166,7 @@ function packFolderItems(rawList, panKey) {
  * 否则客户端拿到 pagecount=1，后面 20 多页资源永远翻不到。
  */
 function folderResult(data, page, panKey) {
-    const list = packFolderItems(data?.list, panKey);
+    const list = sortFolders(packFolderItems(data?.list, panKey));
     const limit = Number(data?.limit) || list.length || DEFAULT_PAGE_SIZE;
     const total = Number(data?.total) || list.length;
     const pagecount = Number(data?.pagecount) || Math.max(1, Math.ceil(total / (limit || DEFAULT_PAGE_SIZE)));
@@ -218,7 +219,13 @@ async function search(inReq) {
     if (!wd) return {page, pagecount: 1, list: []};
     const data = await api({wd, pg: page});
     const list = (Array.isArray(data.list) ? data.list : [])
-        .filter((it) => it?.vod_id && !String(it.vod_id).includes('没有获取到资源'));
+        .filter((it) => it?.vod_id && !String(it.vod_id).includes('没有获取到资源'))
+        .map((it) => {
+            // 搜索结果的 folder 卡片 vod_name 都是关键词，真正的文件夹名（网盘名）放进 sort_name 供统一排序
+            const panName = getPanInfos().find((p) => p.key === panKeyFromFolder(it.vod_id))?.name
+                || cleanText(it.vod_remarks).split('·')[0].trim();
+            return panName ? {...it, sort_name: panName} : it;
+        });
     const limit = Number(data.limit) || list.length || DEFAULT_PAGE_SIZE;
     const total = Number(data.total) || list.length;
     return {
@@ -227,7 +234,7 @@ async function search(inReq) {
         pagecount: Number(data.pagecount) || 1,
         limit,
         total,
-        list,
+        list: sortFolders(list),
     };
 }
 

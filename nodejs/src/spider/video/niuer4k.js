@@ -14,6 +14,7 @@ import {load} from 'cheerio';
 import {we} from './niuer-kit.js';
 import {R0, Pe, u0, v0, x0, A0, Jn, Dn, ea, Um0} from './niuer-kit.js';
 import {detail as panDetail, play as panPlay, proxy as panProxy} from '../../util/pan.js';
+import {sortFolders} from '../../util/folder-sort.js';
 import registerSpiderRoutes from './register.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -639,7 +640,8 @@ async function qwMovieDetail(id, detailUrl, name, pic, inReq, site) {
             remarks: provider === QW_COLLECT ? (first.remark || `${list.length}条线路`) : String(list.length),
         }));
     }
-    return out; // 返回数组，由 detail/category handler 包成 {list}
+    // 文件夹统一排序：网盘/磁力分组按名称自然排序（仍保留 vod_tag=folder 识别）
+    return sortFolders(out); // 返回数组，由 detail/category handler 包成 {list}
 }
 
 /**

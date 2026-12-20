@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {SQLiteReader} from './dudb-sqlite.js';
+import {sortFolders} from '../../util/folder-sort.js';
 
 export const DUDB_DIR = path.join(process.env.NODE_PATH || '.', 'dudb');
 export const ORDER_KEY = '/dudb/order';
@@ -598,7 +599,7 @@ export async function category(server, rawId, page = 1) {
             return {page: 1, pagecount: 1, limit: 999, list};
         }
         const names = categoryLookup(reader, catField);
-        const list = [...groups.entries()].map(([value, g]) => {
+        const list = sortFolders([...groups.entries()].map(([value, g]) => {
             const id = `${keyPart}$${value}`;
             const label = names.get(value) || value;
             return {
@@ -606,7 +607,7 @@ export async function category(server, rawId, page = 1) {
                 vod_pic: g.pic || FOLDER_ICON, vod_tag: 'folder',
                 vod_remarks: `共${g.cnt}条🎬`, cate: {id, name: label},
             };
-        }).sort((a, b) => b.cnt - a.cnt).map(({cnt, ...item}) => item);
+        })).map(({cnt, ...item}) => item);
         return {page: 1, pagecount: 1, limit: 999, list};
     }
 

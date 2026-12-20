@@ -14,6 +14,7 @@
 import req from '../../util/req.js';
 import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey as panShareKey} from '../../util/pan.js';
 import {TIMEOUT_SHORT, TIMEOUT_SLOW} from '../../util/timeouts.js';
+import {sortFolders} from '../../util/folder-sort.js';
 
 const API = 'https://www.mipan.so';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
@@ -108,6 +109,7 @@ function makeFolder(name, links, panKey, remarks, scope) {
     return {
         vod_id: encodeId({name, links, scope}),
         vod_name: name,
+        sort_name: info?.name || '',
         vod_pic: info?.pic || '',
         vod_remarks: remarks,
         vod_tag: 'folder',
@@ -174,11 +176,13 @@ async function search(inReq, _out) {
         if (!added) break;
     }
     if (mixed.length) list.push(makeFolder(wd, mixed, '', `共 ${mixed.length} 条直链线路`, 'all'));
+    const agg = mixed.length ? list[0] : null;
     for (const [k, arr] of buckets) {
         if (!arr.length) continue;
         list.push(makeFolder(wd, arr, k, `共 ${arr.length} 条${getPanInfos().find((p) => p.key === k)?.name || k}链接`, k));
     }
-    return {page: 1, pagecount: 1, list};
+    // 文件夹统一排序：综合置顶，其余网盘分组按名称自然排序
+    return {page: 1, pagecount: 1, list: sortFolders(list, {pinFirst: (it) => it === agg})};
 }
 
 /** 单条解析兜底超时：网盘接口偶尔不回包，不能让整页 detail 一直挂着 */
@@ -222,7 +226,7 @@ async function category(inReq) {
             vod_content: `觅盘搜索结果：${url}`,
         });
     }
-    return {page, pagecount: 1, limit: list.length, total: list.length, list};
+    return {page, pagecount: 1, limit: list.length, total: list.length, list: sortFolders(list)};
 }
 
 async function detail(inReq, _out) {

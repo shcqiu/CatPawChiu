@@ -25,6 +25,7 @@ import {
     getCk,
 } from '../../website/gying.js';
 import { detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos } from '../../util/pan.js';
+import { sortFolders } from '../../util/folder-sort.js';
 
 const IMG_HOST = 'https://img.1234cdn.com';
 /** 分类页封面尺寸（站点 imgc: x=128 / xx=256 / xxx=384） */
@@ -497,7 +498,8 @@ async function category(inReq, _outResp) {
                 }],
             };
         }
-        const list = groups.map((g) => {
+        // 文件夹统一排序：网盘分组按名称自然排序
+        const list = sortFolders(groups.map((g) => {
             const id = enc(TAGS.group, {
                 dir: video.dir,
                 id: video.id,
@@ -516,7 +518,7 @@ async function category(inReq, _outResp) {
                 panType: g.panKey,
                 cate: { id, name },
             };
-        });
+        }));
         return { page: 1, pagecount: 1, limit: PAGE_LIMIT, total: list.length, list };
     }
 

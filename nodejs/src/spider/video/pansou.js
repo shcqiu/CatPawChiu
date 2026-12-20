@@ -17,6 +17,7 @@
 import req from '../../util/req.js';
 import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey} from '../../util/pan.js';
 import {TIMEOUT_SLOW} from '../../util/timeouts.js';
+import {sortFolders} from '../../util/folder-sort.js';
 
 export const DEFAULT_URL = 'https://so.111651.xyz/';
 
@@ -238,7 +239,8 @@ async function search(inReq) {
             cate: {id, name},
         });
     }
-    return {page: 1, pagecount: 1, list};
+    // 文件夹统一排序：网盘分类按名称自然排序
+    return {page: 1, pagecount: 1, list: sortFolders(list)};
 }
 
 /**
@@ -305,7 +307,7 @@ async function category(inReq) {
             vod_content: `盘搜：${bucket.links.length} 条线路`,
         });
     }
-    return {page, pagecount: 1, limit: list.length, total: list.length, list};
+    return {page, pagecount: 1, limit: list.length, total: list.length, list: sortFolders(list)};
 }
 
 /** 单条解析兜底超时：网盘接口偶尔不回包，不能让整页 detail 一直挂着 */

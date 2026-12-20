@@ -8,6 +8,7 @@
  */
 import {ADAPTERS, PAN_ORDER, categoryName} from '../../util/drive/index.js';
 import {isVideo, fmtSize} from '../../util/drive/common.js';
+import {folderCollator} from '../../util/folder-sort.js';
 import {
     registerEntry,
     entryKey,
@@ -54,11 +55,10 @@ const panName = (pan) => ADAPTERS[pan]?.meta?.name || pan;
 const FOLDER_ICON = 'https://img.icons8.com/fluency/96/folder-invoices.png';
 const VIDEO_ICON = 'https://img.icons8.com/fluency/96/video-file.png';
 
-// 对齐牛二 Rl0/bz：中文 + 数字自然排序，目录始终排在文件前面
-const collator = new Intl.Collator('zh-Hans-CN', {numeric: true, sensitivity: 'base'});
+// 对齐牛二 Rl0/bz：中文 + 数字自然排序，目录始终排在文件前面（排序器与其它站源共用）
 const sortItems = (items) => items.slice().sort((a, b) => {
     if (!!a.dir !== !!b.dir) return a.dir ? -1 : 1;
-    return collator.compare(String(a.name || ''), String(b.name || ''));
+    return folderCollator.compare(String(a.name || ''), String(b.name || ''));
 });
 
 const toVod = (pan, it) => {

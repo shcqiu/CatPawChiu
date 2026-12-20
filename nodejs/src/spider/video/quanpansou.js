@@ -16,6 +16,7 @@
 import req from '../../util/req.js';
 import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey} from '../../util/pan.js';
 import {TIMEOUT_NORMAL, TIMEOUT_SLOW} from '../../util/timeouts.js';
+import {sortFolders} from '../../util/folder-sort.js';
 
 /**
  * 多入口，按顺序尝试：
@@ -160,6 +161,7 @@ function makeFolder(name, links, panKey, remarks) {
     return {
         vod_id: encodeId({name, links, scope: panKey || 'all'}),
         vod_name: name,
+        sort_name: info?.name || '',
         vod_pic: info?.pic || '',
         vod_remarks: remarks,
         vod_tag: 'folder',
@@ -212,13 +214,15 @@ async function search(inReq) {
         if (!added) break;
     }
     if (mixed.length) list.push(makeFolder(wd, mixed, '', `共 ${mixed.length} 条资源`));
+    const agg = mixed.length ? list[0] : null;
     for (const [k, bucket] of groups) {
         const arr = [...bucket.values()];
         if (!arr.length) continue;
         const name = getPanInfos().find((p) => p.key === k)?.name || k;
         list.push(makeFolder(wd, arr, k, `共 ${arr.length} 条${name}链接`));
     }
-    return {page: 1, pagecount: 1, limit: list.length, total: list.length, list};
+    // 文件夹统一排序：综合置顶，其余网盘分组按名称自然排序
+    return {page: 1, pagecount: 1, limit: list.length, total: list.length, list: sortFolders(list, {pinFirst: (it) => it === agg})};
 }
 
 async function category(inReq) {
@@ -237,7 +241,7 @@ async function category(inReq) {
             vod_content: `全盘搜结果：${url}`,
         };
     }).filter((x) => x.vod_name);
-    return {page: 1, pagecount: 1, limit: list.length, total: list.length, list};
+    return {page: 1, pagecount: 1, limit: list.length, total: list.length, list: sortFolders(list)};
 }
 
 async function detail(inReq) {
