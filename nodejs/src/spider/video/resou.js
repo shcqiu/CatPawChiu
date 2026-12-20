@@ -16,6 +16,15 @@ import {
 const TIP_ID = 'resou-login-tip';
 const TIP_NAME = '请在「配置中心 → 账号 → 站源账号」填写热搜账号密码';
 
+/**
+ * 上游把国漫拆成两处：独立「国漫」分类只有 3 条（小说改编），
+ * 「热播剧」下 sub=国漫 另有 4 条（牧神记等）。点国漫只看到 3 条会漏资源，
+ * 这里把后者并入国漫分类，并在筛选里补上「国漫」选项。
+ */
+const EXTRA_CAT = {
+    国漫: {name: '热播剧', sub: '国漫'},
+};
+
 const clean = (v) => String(v ?? '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 const textOf = (v) => clean(String(v ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&'));
 const safe = (v) => textOf(v).replace(/[$#]/g, ' ').trim();
@@ -86,12 +95,15 @@ const resou = {
             if (!login.ok) return {class: [], filters: {}, list: [tipVod(login.message)]};
             const meta = (await api(account, tokenRef, '/pan/api/meta')).data;
             const cats = Array.isArray(meta.cats) ? meta.cats : [];
-            const classes = [{type_id: '全部', type_name: '全部'}, ...cats.map((c) => ({
+            // 不再提供「全部」分类：上游分类已经互斥，留全部只会多一层无意义的入口
+            const classes = cats.map((c) => ({
                 type_id: String(c.name), type_name: String(c.name),
-            }))];
+            }));
             const filters = {};
             for (const c of cats) {
                 const subs = (Array.isArray(c.subs) ? c.subs : []).filter(Boolean);
+                const extra = EXTRA_CAT[String(c.name)];
+                if (extra && !subs.includes(extra.sub)) subs.push(extra.sub);
                 if (!subs.length) continue;
                 filters[String(c.name)] = [{
                     key: 'sub', name: '分类', init: '',
@@ -116,10 +128,37 @@ const resou = {
                 try { ext = JSON.parse(ext); } catch { ext = {}; }
             }
             const sub = String(ext?.sub || '').trim();
-            const tid = String(body.id || '全部').trim() || '全部';
+            // 分类已不再提供「全部」；老客户端缓存了全部时落到热播剧，避免又出现全量混入
+            const tid = String(body.id || '').trim() || '热播剧';
+            const cat = tid === '全部' ? '热播剧' : tid;
             const page = posInt(body.page || body.pg, 1);
-            const path = `/pan/api/category?name=${encodeURIComponent(tid)}&sub=${encodeURIComponent(sub)}&page=${page}`;
-            const data = (await api(account, tokenRef, path)).data;
+            const fetchPage = async (name, filter) => {
+                const p = `/pan/api/category?name=${encodeURIComponent(name)}&sub=${encodeURIComponent(filter)}&page=${page}`;
+                return (await api(account, tokenRef, p)).data || {};
+            };
+            let data = await fetchPage(cat, sub);
+            const extra = EXTRA_CAT[cat];
+            if (extra && sub === extra.sub) {
+                // 筛选「国漫」：取热播剧下那批国漫
+                data = await fetchPage(extra.name, extra.sub);
+            } else if (extra && !sub) {
+                // 不筛选：两处国漫合并，按 id 去重，分页按较长的一边
+                const more = await fetchPage(extra.name, extra.sub);
+                const seen = new Set();
+                const items = [...(Array.isArray(data.items) ? data.items : []),
+                    ...(Array.isArray(more.items) ? more.items : [])].filter((it) => {
+                    const k = String(it?.id || it?.title || '');
+                    if (!k || seen.has(k)) return false;
+                    seen.add(k);
+                    return true;
+                });
+                data = {
+                    items,
+                    total: posInt(data.total, 0) + posInt(more.total, 0),
+                    pages: Math.max(posInt(data.pages, 1), posInt(more.pages, 1)),
+                    size: posInt(data.size, 60),
+                };
+            }
             return {
                 page,
                 pagecount: Math.max(1, posInt(data.pages, 1)),
