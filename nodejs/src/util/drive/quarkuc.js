@@ -140,6 +140,34 @@ export function makeQuarkUc({key, name, host, referer, ua, pr, getCache, setCach
         async link(server, it) {
             const cookie = await getCache(server);
             if (!cookie) throw new Error(`${name}未登录`);
+            // 画质优先级：从高到低，只取 accessable（非会员通常只有 low 可播）
+            const RES_ORDER = ['4k', '2k', 'super', 'high', 'normal', 'low'];
+
+            // 首选官方转码 m3u8：自己网盘文件用 file/download 直链时，
+            // 非会员/第三方播放器会拿到 1 分钟「请使用UC浏览器/开通会员」引导视频；
+            // file/v2/play 的转码线路才是正常可播的（实测带 Cookie 200，无 Cookie 412）。
+            try {
+                const tr = await call(server, cookie, 'file/v2/play', {
+                    method: 'POST',
+                    params: baseParams,
+                    body: {fid: it.id, resolutions: RES_ORDER.join(','), supports: 'fmp4'},
+                });
+                const list = tr.data?.data?.video_list || tr.data?.video_list || [];
+                const pick = RES_ORDER
+                    .map((r) => list.find((v) => String(v?.resolution).toLowerCase() === r))
+                    .find((v) => v?.accessable && v?.video_info?.url);
+                if (pick?.video_info?.url) {
+                    return {
+                        url: pick.video_info.url,
+                        // 转码 m3u8 必须带登录 Cookie（无 Cookie 412）
+                        headers: {'User-Agent': ua, Referer: referer, Cookie: cookie},
+                    };
+                }
+            } catch (e) {
+                console.warn(`[${key}] 官方转码不可用，回退直链:`, e?.message);
+            }
+
+            // 回退：原 file/download 直链（带 Cookie 过 OSS callback 校验）
             const r = await call(server, cookie, 'file/download', {
                 method: 'POST',
                 params: baseParams,
@@ -159,8 +187,6 @@ export function makeQuarkUc({key, name, host, referer, ua, pr, getCache, setCach
                 headers: {
                     'User-Agent': ua,
                     Referer: referer,
-                    // 夸克/UC 的 OSS 直链带 callback 回调校验，必须带登录 Cookie
-                    // 否则下载时 OSS 回调被拒（RequestDeniedByCallback），播放器显示 loading failed
                     Cookie: cookie,
                 },
             };
