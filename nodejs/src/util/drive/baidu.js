@@ -104,7 +104,7 @@ export default {
         const dir = parentId || '/';
         const r = await client.get(`${API}/list`, {
             headers: {'User-Agent': UA, Referer: `https://pan.baidu.com/disk/home`, Cookie: cookie},
-            params: {...baseParams(), dir, order: 'time', desc: 1, showempty: 0, page, num: 100},
+            params: {...baseParams(), dir, order: 'name', desc: 0, showempty: 0, page, num: 100},
             timeout: TIMEOUT_LONG,
         });
         const d = r.data || {};

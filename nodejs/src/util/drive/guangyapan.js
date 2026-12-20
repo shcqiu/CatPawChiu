@@ -102,8 +102,9 @@ export default {
         const r = await call(server, '/nd.bizuserres.s/v1/file/get_file_list', {
             parentId: parentId && parentId !== 'root' ? String(parentId) : '',
             pageSize: PAGE_SIZE,
-            orderBy: 3,
-            sortType: 1,
+            orderBy: 0,
+            sortType: 0,
+            page: Math.max(0, (Number(page) || 1) - 1),
             fileTypes: [],
         });
         if (r.status < 200 || r.status >= 300) throw new Error(`光鸭云盘目录获取失败：${r.status} ${brief(r.data, 120)}`);

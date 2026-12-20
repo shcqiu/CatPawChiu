@@ -50,21 +50,39 @@ function parseId(id) {
 
 const panName = (pan) => ADAPTERS[pan]?.meta?.name || pan;
 
+// 对齐牛二我的网盘：目录/视频文件各用一个图标（icons8 fluency）
+const FOLDER_ICON = 'https://img.icons8.com/fluency/96/folder-invoices.png';
+const VIDEO_ICON = 'https://img.icons8.com/fluency/96/video-file.png';
+
+// 对齐牛二 Rl0/bz：中文 + 数字自然排序，目录始终排在文件前面
+const collator = new Intl.Collator('zh-Hans-CN', {numeric: true, sensitivity: 'base'});
+const sortItems = (items) => items.slice().sort((a, b) => {
+    if (!!a.dir !== !!b.dir) return a.dir ? -1 : 1;
+    return collator.compare(String(a.name || ''), String(b.name || ''));
+});
+
 const toVod = (pan, it) => {
     if (it.dir) {
+        const id = encFolder(pan, it.id, it.name);
         return {
-            vod_id: encFolder(pan, it.id, it.name),
+            vod_id: id,
+            type_id: id,
+            type_name: it.name,
             vod_name: it.name,
-            vod_pic: '',
+            vod_pic: FOLDER_ICON,
             vod_remarks: `${panName(pan)} · 目录`,
-            cate: {id: encFolder(pan, it.id, it.name), name: it.name},
+            // Arcane 靠 vod_tag=folder 识别目录：点击走 /category 而不是直接播放
+            vod_tag: 'folder',
+            cate: {id, name: it.name},
         };
     }
+    const size = fmtSize(it.size);
     return {
         vod_id: encFile(pan, it.id, it.name, it.pickcode),
-        vod_name: it.name,
-        vod_pic: '',
-        vod_remarks: fmtSize(it.size) || panName(pan),
+        // 对齐牛二 lKt：列表里的文件显示为 [大小]文件名
+        vod_name: size ? `[${size}]${it.name}` : it.name,
+        vod_pic: VIDEO_ICON,
+        vod_remarks: panName(pan),
     };
 };
 
@@ -75,7 +93,8 @@ async function listDir(server, pan, fid, page) {
     const {items = [], total = 0} = await ad.list(server, fid, page);
     return {
         total,
-        items: items.filter(it => it.name && (it.dir || isVideo(it.name))),
+        // 目录在前 + 名称自然排序（对齐牛二 bz）
+        items: sortItems(items.filter(it => it.name && (it.dir || isVideo(it.name)))),
     };
 }
 
@@ -148,7 +167,7 @@ export default {
                 list: [{
                     vod_id: req.body.id,
                     vod_name: parsed.name,
-                    vod_pic: '',
+                    vod_pic: VIDEO_ICON,
                     vod_content: `${panName(parsed.pan)} · ${parsed.name}`,
                     vod_play_from: panName(parsed.pan),
                     vod_play_url: `正片$${req.body.id}`,

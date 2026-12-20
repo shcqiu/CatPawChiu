@@ -39,8 +39,8 @@ export default {
         const {status, data: d} = await get(cookie, '/files', {
             aid: 1,
             cid: parentId || '0',
-            o: 'user_ptime',
-            asc: 0,
+            o: 'file_name',
+            asc: 1,
             offset: (page - 1) * 100,
             show_dir: 1,
             limit: 100,

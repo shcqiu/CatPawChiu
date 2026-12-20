@@ -102,7 +102,7 @@ export function makeQuarkUc({key, name, host, referer, ua, pr, getCache, setCach
                     _page: page,
                     _size: 100,
                     _fetch_total: 1,
-                    _sort: 'file_type:asc,updated_at:desc',
+                    _sort: 'file_type:asc,file_name:asc',
                 },
             });
 
