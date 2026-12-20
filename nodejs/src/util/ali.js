@@ -4,17 +4,18 @@ import { IOS_UA, findBestLCS, delay} from './misc.js';
 import req from './req.js';
 import * as HLS from 'hls-parser';
 import {videosHandle} from "./utils.js";
-import {isAliLink} from "./linkDetect.js";
+import {isAliLink, sharePwdOf} from "./linkDetect.js";
 import {getTokenCache, getToken280Cache, setTokenCache, setToken280Cache} from "../website/ali.js";
 
 // https://www.alipan.com/s/8stgXuDFsLy
 export function getShareData(url) {
-    let regex = /https:\/\/www\.alipan\.com\/s\/([^\\/]+)(\/folder\/([^\\/]+))?|https:\/\/www\.aliyundrive\.com\/s\/([^\\/]+)(\/folder\/([^\\/]+))?/;
-    let matches = regex.exec(url);
-    if (matches) {
+    // 原正则 [^\\/]+ 会把 ?pwd=xxxx 一并吞进 shareId；统一按 URL 结构拆
+    const m = /https:\/\/(?:www\.)?(?:alipan|aliyundrive)\.com\/s\/([^\\/?#]+)(?:\/folder\/([^\\/?#]+))?/i.exec(String(url || ''));
+    if (m) {
         return {
-            shareId: matches[1] || matches[4],
-            folderId: matches[3] || matches[6] || 'root',
+            shareId: m[1],
+            folderId: m[2] || 'root',
+            sharePwd: sharePwdOf(url),
         };
     }
     return null;
@@ -222,8 +223,11 @@ async function getShareToken(shareData) {
         if (shareToken.expire_time) {
             shareToken.expire_time = dayjs(shareToken.expire_time).unix();
             shareTokenCache[shareData.shareId] = shareToken;
+            return '';
         }
+        return shareToken?.message || `分享信息获取失败${shareToken?.code ? `（${shareToken.code}）` : ''}`;
     }
+    return '';
 }
 
 const subtitleExts = ['srt', 'ass', 'scc', 'stl', 'ttml'];
@@ -231,8 +235,8 @@ const subtitleExts = ['srt', 'ass', 'scc', 'stl', 'ttml'];
 export async function getFilesByShareUrl(shareInfo) {
     const shareData = typeof shareInfo === 'string' ? getShareData(shareInfo) : shareInfo;
     if (!shareData) return [];
-    await getShareToken(shareData);
-    if (!shareTokenCache[shareData.shareId]) return [];
+    const tokenErr = await getShareToken(shareData);
+    if (!shareTokenCache[shareData.shareId]) throw new Error(tokenErr || '阿狸分享链接已失效或需要提取码');
 
     const videos = [];
     const subtitles = [];

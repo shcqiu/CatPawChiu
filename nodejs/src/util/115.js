@@ -2,11 +2,13 @@ import axios from "axios";
 import {getCache} from "../website/115.js";
 import {request} from "http";
 import {videosHandle} from "./utils.js";
+import {sharePwdOf} from "./linkDetect.js";
 
 export function getShareData(shareUrl) {
-  let regex = /https:\/\/(?:115|anxia|115cdn)\.com\/s\/([a-zA-Z0-9]+)\?password=([a-zA-Z0-9]+)/;
-  let matches = regex.exec(shareUrl);
-  return matches ? {shareCode: matches[1], receiveCode: matches[2]} : null
+  // 兼容 ?password= / ?pwd= / ?code=，也兼容无提取码的公开分享
+  const m = /https?:\/\/(?:115|anxia|115cdn)\.com\/s\/([a-zA-Z0-9]+)/i.exec(String(shareUrl || ''));
+  if (!m) return null;
+  return {shareCode: m[1], receiveCode: sharePwdOf(shareUrl)};
 }
 
 function isMediaFile(filename) {

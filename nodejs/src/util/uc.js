@@ -4,7 +4,7 @@ import CryptoJS from 'crypto-js';
 import { findBestLCS, delay} from './misc.js';
 import axios from "axios";
 import {videosHandle} from "./utils.js";
-import {isUcLink} from "./linkDetect.js";
+import {isUcLink, sharePwdOf} from "./linkDetect.js";
 import {getCache, getUtCache, refreshUt, setCache} from "../website/uc.js";
 import {getCredential} from "./credential-store.js";
 import {panPlayMode, chunkOption, playLabel, playModeForFlag} from './play-mode.js';
@@ -40,11 +40,12 @@ export function generateXPanToken(method, pathname, timestamp, key) {
 
 export function getShareData(url) {
     let regex = /https:\/\/drive\.uc\.cn\/s\/([^\\|#/?]+)/;
-    let matches = regex.exec(url);
+    let matches = regex.exec(String(url || ''));
     if (matches) {
         return {
             shareId: matches[1],
             folderId: '0',
+            sharePwd: sharePwdOf(url),
         };
     }
     return null;
@@ -348,8 +349,11 @@ async function getShareToken(shareData) {
         });
         if (shareToken.data && shareToken.data.stoken) {
             shareTokenCache[shareData.shareId] = shareToken.data;
+            return '';
         }
+        return shareToken?.message || `分享信息获取失败${shareToken?.code ? `（${shareToken.code}）` : ''}`;
     }
+    return '';
 }
 
 const subtitleExts = ['.srt', '.ass', '.scc', '.stl', '.ttml'];
@@ -357,8 +361,8 @@ const subtitleExts = ['.srt', '.ass', '.scc', '.stl', '.ttml'];
 export async function getFilesByShareUrl(shareInfo) {
     const shareData = typeof shareInfo === 'string' ? getShareData(shareInfo) : shareInfo;
     if (!shareData) return [];
-    await getShareToken(shareData);
-    if (!shareTokenCache[shareData.shareId]) return [];
+    const tokenErr = await getShareToken(shareData);
+    if (!shareTokenCache[shareData.shareId]) throw new Error(tokenErr || 'UC 分享链接已失效或需要提取码');
     const videos = [];
     const subtitles = [];
     const listFile = async function (shareId, folderId, page) {

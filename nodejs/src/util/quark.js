@@ -4,18 +4,20 @@ import chunkStream  from './chunk.js';
 import CryptoJS from 'crypto-js';
 import { findBestLCS, delay} from './misc.js';
 import {videosHandle} from "./utils.js";
-import {isQuarkLink} from "./linkDetect.js";
+import {isQuarkLink, sharePwdOf} from "./linkDetect.js";
 import {getCache, setCache} from "../website/quark.js";
 import {panPlayMode, chunkOption, playLabel, playModeForFlag} from './play-mode.js';
 import {TIMEOUT_NORMAL} from './timeouts.js';
 
 export function getShareData(url) {
-    let regex = /https:\/\/pan\.quark\.cn\/s\/([^\\|#/]+)/;
-    let matches = regex.exec(url);
+    // shareId 不能把 ?pwd=/&xxx 一起吞进来（旧正则 [^\\|#/]+ 会把查询串算进 ID）
+    const regex = /https:\/\/pan\.quark\.cn\/s\/([^\\|#/?]+)/;
+    const matches = regex.exec(String(url || ''));
     if (matches) {
         return {
             shareId: matches[1],
             folderId: '0',
+            sharePwd: sharePwdOf(url),
         };
     }
     return null;
@@ -163,8 +165,12 @@ async function getShareToken(shareData) {
         });
         if (shareToken.data && shareToken.data.stoken) {
             shareTokenCache[shareData.shareId] = shareToken.data;
+            return '';
         }
+        // 返回原因供 detail 展示（分享已取消 / 地址失效 / 提取码错误…）
+        return shareToken?.message || `分享信息获取失败${shareToken?.code ? `（${shareToken.code}）` : ''}`;
     }
+    return '';
 }
 
 const subtitleExts = ['.srt', '.ass', '.scc', '.stl', '.ttml'];
@@ -172,8 +178,8 @@ const subtitleExts = ['.srt', '.ass', '.scc', '.stl', '.ttml'];
 export async function getFilesByShareUrl(shareInfo) {
     const shareData = typeof shareInfo === 'string' ? getShareData(shareInfo) : shareInfo;
     if (!shareData) return [];
-    await getShareToken(shareData);
-    if (!shareTokenCache[shareData.shareId]) return [];
+    const tokenErr = await getShareToken(shareData);
+    if (!shareTokenCache[shareData.shareId]) throw new Error(tokenErr || '夸克分享链接已失效或需要提取码');
     const videos = [];
     const subtitles = [];
     const listFile = async function (shareId, folderId, page) {

@@ -72,6 +72,7 @@ function lineVariants(key, name) {
 
 export async function detail(shareUrls, req) {
     shareUrls = !Array.isArray(shareUrls) ? [shareUrls] : shareUrls;
+    const inputUrls = shareUrls.map((url) => String(url || '').trim()).filter(Boolean);
     const shareUrlsWithMoreInfo = shareUrls.map(url => {
         const key = getPanInfos().find(pan => pan.validator(url))?.key
         return {
@@ -81,7 +82,11 @@ export async function detail(shareUrls, req) {
         }
     }).filter(item => item.key)
     shareUrlsWithMoreInfo.sort((a, b) => a.order - b.order);
+    const knownUrls = new Set(shareUrlsWithMoreInfo.map((item) => item.url));
     shareUrls = shareUrlsWithMoreInfo.map(item => item.url)
+    const errors = inputUrls
+        .filter((url) => !knownUrls.has(url))
+        .map((url) => ({url, message: '不支持的分享链接，或对应网盘未启用'}));
 
     const froms = [];
     const urls = [];
@@ -97,7 +102,7 @@ export async function detail(shareUrls, req) {
      * 单个链接失败不影响其它线路。
      */
     const settled = await settledLimit(shareUrls, PAN_DETAIL_CONCURRENCY, async (shareUrl) => {
-        const out = {froms: [], urls: []};
+        const out = {froms: [], urls: [], error: ''};
         const push = (data, key) => {
             if (data && data.from && data.url) {
                 for (const from of lineVariants(key, String(data.from))) {
@@ -139,16 +144,28 @@ export async function detail(shareUrls, req) {
             }
         } catch (e) {
             // 单个网盘解析失败（链接失效 / 站点改版 / 未登录）不能拖垮整条 detail
+            out.error = e?.message || '解析失败';
             console.error('[pan] detail 解析失败:', shareUrl, e?.message || e);
         }
         return out;
     });
 
     // 按原顺序合并，保证线路优先级不被并发打乱
-    for (const r of settled) {
-        if (r.status !== 'fulfilled' || !r.value) continue;
+    for (let i = 0; i < settled.length; i += 1) {
+        const r = settled[i];
+        const url = shareUrls[i];
+        if (r.status !== 'fulfilled' || !r.value) {
+            errors.push({url, message: r.reason?.message || '解析失败'});
+            continue;
+        }
         froms.push(...r.value.froms);
         urls.push(...r.value.urls);
+        if (!r.value.froms?.length) {
+            errors.push({
+                url,
+                message: r.value.error || '未解析到可播放文件（分享可能已失效、被取消或需要提取码）',
+            });
+        }
     }
     // 牛二式编号：同名的「夸克原画 / 百度原画(无限)」按第几个分享追加 #01/#02
     const nameCount = new Map();
@@ -166,7 +183,9 @@ export async function detail(shareUrls, req) {
         froms: finalFroms.join('$$$'),
         urls: urls.join('$$$'),
         // 回填原始分享链接，push 源用来做 vod_links
-        links: shareUrls
+        links: shareUrls,
+        // 每条解析失败的链接与原因，供调用方提示（旧调用方忽略该字段不受影响）
+        errors,
     };
 }
 

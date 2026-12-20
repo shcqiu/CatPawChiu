@@ -166,7 +166,8 @@ function packFolderItems(rawList, panKey) {
  * 否则客户端拿到 pagecount=1，后面 20 多页资源永远翻不到。
  */
 function folderResult(data, page, panKey) {
-    const list = sortFolders(packFolderItems(data?.list, panKey));
+    // 目录内是资源条目，保留上游原始顺序；搜索页的网盘分组 folder 卡片才做名称排序
+    const list = packFolderItems(data?.list, panKey);
     const limit = Number(data?.limit) || list.length || DEFAULT_PAGE_SIZE;
     const total = Number(data?.total) || list.length;
     const pagecount = Number(data?.pagecount) || Math.max(1, Math.ceil(total / (limit || DEFAULT_PAGE_SIZE)));

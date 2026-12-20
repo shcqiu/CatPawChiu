@@ -307,7 +307,9 @@ async function category(inReq) {
             vod_content: `盘搜：${bucket.links.length} 条线路`,
         });
     }
-    return {page, pagecount: 1, limit: list.length, total: list.length, list: sortFolders(list)};
+    // 资源列表保持上游原始顺序：上游按相关度/收录顺序排，前几条通常是有效分享；
+    // 按名称重排会把符号/数字开头的失效链接顶到最前面（曾导致点进去全是「分享已取消」）
+    return {page, pagecount: 1, limit: list.length, total: list.length, list};
 }
 
 /** 单条解析兜底超时：网盘接口偶尔不回包，不能让整页 detail 一直挂着 */
@@ -345,8 +347,16 @@ async function detail(inReq) {
     const froms = [];
     const urls = [];
     const seen = new Map();
+    const reasons = [];
     for (const r of settled) {
-        if (r.status !== 'fulfilled' || !r.value?.froms || !r.value?.urls) continue;
+        if (r.status !== 'fulfilled' || !r.value) {
+            reasons.push(r.reason?.message || '解析超时');
+            continue;
+        }
+        for (const e of (r.value.errors || [])) {
+            if (e?.message) reasons.push(e.message);
+        }
+        if (!r.value?.froms || !r.value?.urls) continue;
         const fList = String(r.value.froms).split('$$$');
         const uList = String(r.value.urls).split('$$$');
         for (let i = 0; i < fList.length; i += 1) {
@@ -361,10 +371,11 @@ async function detail(inReq) {
         vod.vod_play_from = froms.join('$$$');
         vod.vod_play_url = urls.join('$$$');
     } else {
-        // 全部解析失败时保留原始分享链接，交给客户端/netdisk 解析器兜底
-        const names = links.map((_, i) => `资源${i + 1}`);
-        vod.vod_play_from = names.join('$$$');
-        vod.vod_play_url = links.map((url, i) => `${names[i]}$$${url}`).join('$$$');
+        // 全部解析失败：不再伪造「资源1 = 原始分享链接」的假线路（点播放必定无地址），
+        // 直接把失败原因和原链接展示出来，用户能判断是分享失效并换一条结果。
+        const why = [...new Set(reasons)].filter(Boolean).slice(0, 3).join('；');
+        vod.vod_remarks = '分享已失效';
+        vod.vod_content = `分享链接已失效或解析失败${why ? `（${why}）` : ''}\n${links.join('\n')}`;
     }
     return {list: [vod]};
 }

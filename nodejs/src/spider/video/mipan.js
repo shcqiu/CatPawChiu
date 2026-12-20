@@ -181,7 +181,7 @@ async function search(inReq, _out) {
         if (!arr.length) continue;
         list.push(makeFolder(wd, arr, k, `共 ${arr.length} 条${getPanInfos().find((p) => p.key === k)?.name || k}链接`, k));
     }
-    // 文件夹统一排序：综合置顶，其余网盘分组按名称自然排序
+    // 网页搜索分类 folder 卡片：综合置顶，其余按网盘名称自然排序
     return {page: 1, pagecount: 1, list: sortFolders(list, {pinFirst: (it) => it === agg})};
 }
 
@@ -226,7 +226,8 @@ async function category(inReq) {
             vod_content: `觅盘搜索结果：${url}`,
         });
     }
-    return {page, pagecount: 1, limit: list.length, total: list.length, list: sortFolders(list)};
+    // 资源列表保留上游原始顺序，不做名称重排
+    return {page, pagecount: 1, limit: list.length, total: list.length, list};
 }
 
 async function detail(inReq, _out) {

@@ -241,7 +241,8 @@ async function category(inReq) {
             vod_content: `全盘搜结果：${url}`,
         };
     }).filter((x) => x.vod_name);
-    return {page: 1, pagecount: 1, limit: list.length, total: list.length, list: sortFolders(list)};
+    // 资源列表保留上游原始顺序，不做名称重排
+    return {page: 1, pagecount: 1, limit: list.length, total: list.length, list};
 }
 
 async function detail(inReq) {
