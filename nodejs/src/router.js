@@ -129,6 +129,7 @@ import dudb from "./spider/video/dudb.js";
 import dkafei from "./spider/video/kafei.js";
 import dquanpansou from "./spider/video/quanpansou.js";
 import d123ypzysq from "./spider/video/123ypzysq.js";
+import dresou from "./spider/video/resou.js";
 import djianpian from "./spider/video/jianpian.js";
 import dxingya from "./spider/video/xingya.js";
 import dhanju from "./spider/video/hanju.js";
@@ -153,7 +154,7 @@ let spiderCacheAt = 0;
 
 const buildSpiders = async (server) => {
     const spiders = [douban, mogg, wogg, tgchannel, tgsou, baseset, push, gying, douyu, huya, douyinlive, bililive, ikanbot, mipan, pansou, haopian, wanpan, rebo, baoduanju, jjsou, girigiri, tingyoufm, woniu,
-        dkafei, dquanpansou, d123ypzysq, djianpian, dxingya, dhanju, danich, ddbku, dhanxiaoquan, dciyuancheng, dczzy, ddashixiong, ddoubi, dxifannext, dzhuiju, dguazi, djuzhi, ddmghg, gyweb, dongpian, libvio, jinpai, dduanjuqimiao, dmanjuhuolong,
+        dkafei, dquanpansou, d123ypzysq, dresou, djianpian, dxingya, dhanju, danich, ddbku, dhanxiaoquan, dciyuancheng, dczzy, ddashixiong, ddoubi, dxifannext, dzhuiju, dguazi, djuzhi, ddmghg, gyweb, dongpian, libvio, jinpai, dduanjuqimiao, dmanjuhuolong,
         ...niuer4k,
         jinguoduanju, huangdou, chengguo, fenzhu, mengtaiqi, xiaopingguo, gulu, getav, manko,
         yueyue, bobo, yiyingshi, juxiafan, fengye4k, dudb, jsManagerSpider,

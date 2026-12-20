@@ -29,7 +29,7 @@ const PAN = [
     'gying',
     // 上游「盘」类站源
     'woniu', 'libvio', '4kzn', 'guanying', 'jutoushe',
-    '123ypzysq', 'miniyingshi',
+    '123ypzysq', 'miniyingshi', 'resou',
     // 本项目 DYXS2 七站（同属网盘搜索站）；蜡笔 / 闪电 已于 2026-12-13 移除
     'duoduo', 'ouge', 'huajuan', 'huban', 'xiaoban',
     // 上游源网盘资源站（Cookie / 账号密码型）；盘链、123臻藏阁、鸭社已于 2026-12-19 移除

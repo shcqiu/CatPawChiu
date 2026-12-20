@@ -15,6 +15,7 @@
 import req from '../util/req.js';
 import qrcode from 'qrcode';
 import {load} from 'cheerio';
+import {resouLogin} from '../util/resou-kit.js';
 import {TIMEOUT_NORMAL} from '../util/timeouts.js';
 import {
     getAccount as gyingGetAccount,
@@ -129,6 +130,18 @@ async function woniuVerify(values) {
             : code === 1004 ? '账号已被封禁'
                 : String(data?.msg || '').trim();
     return {valid: false, message: mapped ? `登录失败：${mapped}` : `登录失败（HTTP ${resp.status}）`};
+}
+
+/** 热搜（GDrile）：POST /pan/api/login（带门控 Cookie），拿到 token 即成功 */
+async function resouVerify(values) {
+    const r = await resouLogin({
+        username: values.username,
+        password: values.password,
+        base: values.url || '',
+    }, true);
+    return r.ok
+        ? {valid: true, message: '登录成功', nickname: r.nickname || ''}
+        : {valid: false, message: r.message || '登录失败'};
 }
 
 /** 迷你影视：POST /api/auth/login（email / password），code=0 成功，82008 账号或密码错误 */
@@ -336,6 +349,15 @@ const SOURCES = [
         urlField: 'url',
         hint: '蜗牛站点的详情页网盘链接要登录才可见（匿名显示「需登录可见」）。保存并登录成功后，站源会用该 Cookie 抓详情。',
         verify: async (server, values) => woniuVerify(values),
+    },
+    {
+        key: 'resou',
+        name: '热搜',
+        kind: '账号密码',
+        db: '/resou',
+        fields: FIELD_ACCOUNT,
+        hint: '热搜（GDrile）的网盘链接登录后才会返回。账号密码只存本地 /resou，点「保存并登录」会真实登录一次验证。',
+        verify: async (server, values) => resouVerify(values),
     },
     {
         key: 'douyu',
