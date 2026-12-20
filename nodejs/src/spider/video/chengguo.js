@@ -24,6 +24,42 @@ const RETRY_DELAYS = [250, 600, 1200];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const picCache = new Map();
 
+// 橙果站对国内直连/系统代理会 RST，只有 Karing 本地混合端口的某些出口可达。
+// 首次请求探测可用出口（按经验优先级：3066 最稳），缓存后复用；失联自动轮换重探。
+const PROXY_CANDIDATES = [3066, 3057, 3065, 3067].map((port) => ({host: '127.0.0.1', port, protocol: 'http'}));
+let activeProxy; // undefined=未探测；false=直连；object=axios proxy 配置
+let proxyCheckedAt = 0;
+const PROXY_TTL = 10 * 60 * 1000; // 出口变化后最多 10 分钟重新探测一次
+
+/** 探测一个出口能否拿到 /browse 的有效 SSR 数据 */
+async function probeProxy(proxy, timeout = 6000) {
+    try {
+        const resp = await axios.get(SITE + '/browse', {
+            httpsAgent, family: 4,
+            headers: {...HEADERS, Accept: 'text/html,application/xhtml+xml'},
+            timeout, proxy, validateStatus: () => true,
+            responseType: 'text', transformResponse: [(d) => d],
+        });
+        return resp.status === 200 && String(resp.data || '').includes('__NUXT_DATA__');
+    } catch { return false; }
+}
+
+/** 选出可用出口：直连优先（部署环境可能直连可达），否则依次试 Karing 端口 */
+async function ensureProxy(force = false) {
+    if (!force && activeProxy !== undefined && Date.now() - proxyCheckedAt < PROXY_TTL) return;
+    const candidates = [false, ...PROXY_CANDIDATES];
+    for (const p of candidates) {
+        if (await probeProxy(p === false ? false : p)) {
+            activeProxy = p;
+            proxyCheckedAt = Date.now();
+            return;
+        }
+    }
+    activeProxy = false; // 都没通就先用直连，让本次请求抛出真实错误
+    proxyCheckedAt = Date.now();
+}
+const proxyOpt = () => (activeProxy && typeof activeProxy === 'object') ? activeProxy : false;
+
 // 原站频道 + 分类页题材标签（filter_options.tags）
 const CLASSES = [
     {type_id: 'yuanchuang', type_name: '橙果原创'},
@@ -62,15 +98,16 @@ function isRetryable(err) {
     return false;
 }
 
-/** 抓 SSR 页面文本，网络类错误短退避重试 */
+/** 抓 SSR 页面文本，网络类错误短退避重试；出口失效时强制重探 */
 async function getHtml(path, timeout = 12000) {
     let lastErr;
     for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
         try {
+            await ensureProxy(attempt > 0); // 首次用缓存，重试时强制重探出口
             const resp = await axios.get(SITE + path, {
                 httpsAgent, family: 4,
                 headers: {...HEADERS, Accept: 'text/html,application/xhtml+xml'},
-                timeout, proxy: false, validateStatus: () => true,
+                timeout, proxy: proxyOpt(), validateStatus: () => true,
                 responseType: 'text', transformResponse: [(d) => d],
             });
             if (resp.status !== 200) throw new Error(`HTTP ${resp.status}`);
@@ -319,9 +356,10 @@ async function poster(inReq, reply) {
         return reply.header('Content-Type', hit.type).header('Cache-Control', 'public, max-age=86400').send(hit.body);
     }
     try {
+        await ensureProxy();
         const r = await axios.get(url, {
             httpsAgent, family: 4, headers: HEADERS, timeout: TIMEOUT_FAST,
-            responseType: 'arraybuffer', validateStatus: () => true, proxy: false,
+            responseType: 'arraybuffer', validateStatus: () => true, proxy: proxyOpt(),
         });
         if (r.status !== 200) return reply.code(502).send('');
         let buf = Buffer.from(r.data || []);
