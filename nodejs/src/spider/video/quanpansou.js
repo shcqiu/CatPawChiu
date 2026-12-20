@@ -259,8 +259,16 @@ async function detail(inReq) {
     const settled = await Promise.allSettled(links.map((url) => panDetail([url], inReq)));
     const froms = [];
     const urls = [];
+    const reasons = [];
     for (const r of settled) {
-        if (r.status === 'fulfilled' && r.value?.froms && r.value?.urls) {
+        if (r.status !== 'fulfilled' || !r.value) {
+            reasons.push(r.reason?.message || '解析失败');
+            continue;
+        }
+        for (const e of (r.value.errors || [])) {
+            if (e?.message) reasons.push(e.message);
+        }
+        if (r.value?.froms && r.value?.urls) {
             froms.push(r.value.froms);
             urls.push(r.value.urls);
         }
@@ -269,8 +277,11 @@ async function detail(inReq) {
         vod.vod_play_from = froms.join('$$$');
         vod.vod_play_url = urls.join('$$$');
     } else {
-        vod.vod_play_from = links.map((_, i) => `资源${i + 1}`).join('$$$');
-        vod.vod_play_url = links.map((url) => `资源$$${url}`).join('$$$');
+        // 全部解析失败：不再伪造「资源1 = 原始分享链接」的假线路（点播放必定无地址），
+        // 直接把失败原因和原链接展示出来，用户能判断是分享失效并换一条结果。
+        const why = [...new Set(reasons)].filter(Boolean).slice(0, 3).join('；');
+        vod.vod_remarks = '分享已失效';
+        vod.vod_content = `分享链接已失效或解析失败${why ? `（${why}）` : ''}\n${links.join('\n')}`;
     }
     return {list: [vod]};
 }

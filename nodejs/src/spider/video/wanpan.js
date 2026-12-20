@@ -13,7 +13,7 @@
  * /category 保留给其它调用方，两边共用同一套分页逻辑。
  */
 import req from '../../util/req.js';
-import {play as panPlay, getPanInfos} from '../../util/pan.js';
+import {detail as panDetail, play as panPlay, getPanInfos} from '../../util/pan.js';
 import {sortFolders} from '../../util/folder-sort.js';
 
 // 2026-12-09: 上游从裸 IP 改为可配置——默认仍用原地址，但支持在 /wanpan 里配置
@@ -47,8 +47,6 @@ async function getBases() {
 }
 // 上游没给 limit 时的兜底每页条数
 const DEFAULT_PAGE_SIZE = 10;
-// 目录页回填真实地址的并发数：控制上游压力，又不把页面拖到十几秒
-const RESOLVE_CONCURRENCY = 5;
 // 回填真实地址的单条超时（比整页超时短，宁缺不卡）
 const RESOLVE_TIMEOUT = 8000;
 
@@ -100,24 +98,6 @@ async function api(params, timeout = 25000) {
         }
     }
     return {};
-}
-
-/** 按固定并发跑一批异步任务，保持结果顺序 */
-async function mapLimit(items, limit, worker) {
-    const out = new Array(items.length);
-    let cursor = 0;
-    const run = async () => {
-        while (cursor < items.length) {
-            const index = cursor++;
-            try {
-                out[index] = await worker(items[index], index);
-            } catch (_) {
-                out[index] = items[index];
-            }
-        }
-    };
-    await Promise.all(Array.from({length: Math.min(limit, items.length)}, run));
-    return out;
 }
 
 /** 根据 URL / 上游网盘标记找本项目网盘 key */
@@ -180,17 +160,32 @@ function folderResult(data, page, panKey) {
     };
 }
 
-/** 把一条目录条的 token 换成真实分享地址，拼成「网盘名$链接」的播放线路 */
-async function resolveShareLine(vodId) {
+/**
+ * 把一条资源 token 换成真正可播放的线路：
+ * 上游 {ids} 只给「虎虎搜索$分享链接」，直接塞进 vod_play_url 点播放必失败
+ * （播放接口要的是夸克 shareId*stoken*fid… 这类文件 ID，不是分享页 URL）。
+ * 所以这里再交给统一网盘解析 panDetail，产出「夸克原画$文件名$ID#…」这类真实线路。
+ */
+async function resolvePlay(vodId, inReq) {
     const pack = decodeId(vodId);
-    if (!pack?.id) return '';
-    const data = await api({ids: pack.id}, RESOLVE_TIMEOUT);
-    const item = (Array.isArray(data.list) ? data.list : [])[0];
-    const url = realShareUrl(item?.vod_play_url) || String(item?.vod_play_url || '').replace(/^[^$]*\$/, '');
-    if (!url) return '';
-    const key = panKeyOf(url, pack.pan || item?.vod_remarks?.split('-')[0]);
-    const name = getPanInfos().find((p) => p.key === key)?.name || cleanText(item?.vod_play_from) || '网盘';
-    return `${name}$${url}`;
+    const id = pack?.id || String(vodId || '').trim();
+    if (!id) return {pack: null, item: null, shareUrl: '', froms: '', urls: '', error: '资源标识无效'};
+    const data = await api({ids: id}, RESOLVE_TIMEOUT);
+    const item = (Array.isArray(data.list) ? data.list : [])[0] || null;
+    if (!item) return {pack, item: null, shareUrl: '', froms: '', urls: '', error: '上游未返回该资源'};
+    const shareUrl = (realShareUrl(item.vod_play_url) || String(item.vod_play_url || '').replace(/^[^$]*\$/, '')).trim();
+    if (!shareUrl) return {pack, item, shareUrl: '', froms: '', urls: '', error: '上游未返回分享地址'};
+    try {
+        const r = await panDetail([shareUrl], inReq);
+        if (r?.froms && r?.urls) return {pack, item, shareUrl, froms: r.froms, urls: r.urls, error: ''};
+        const reasons = (r?.errors || []).map((e) => e?.message).filter(Boolean);
+        return {
+            pack, item, shareUrl, froms: '', urls: '',
+            error: [...new Set(reasons)].slice(0, 3).join('；') || '未解析到可播放文件',
+        };
+    } catch (e) {
+        return {pack, item, shareUrl, froms: '', urls: '', error: e?.message || '解析失败'};
+    }
 }
 
 async function home() {
@@ -248,38 +243,46 @@ async function detail(inReq) {
         const panKey = panKeyFromFolder(raw);
         const data = await api({t: String(raw), pg: page, type: String(raw).split('|').pop()});
         const result = folderResult(data, page, panKey);
-        // 同时把每条的直链回填到 vod_play_url：
-        // 客户端不论把 detail 当「目录列表」还是「详情页（只取 list[0] 的线路）」渲染，都能直接看到内容
-        result.list = await mapLimit(result.list, RESOLVE_CONCURRENCY, async (it) => {
-            const line = await resolveShareLine(it.vod_id);
-            return line ? {...it, vod_play_from: line.split('$')[0], vod_play_url: line} : it;
-        });
+        // 兼容把目录 detail 当详情页（只取 list[0] 线路）的客户端：只给首条解析真实可播线路，
+        // 不给整页 10 条资源逐条打网盘接口（既慢又容易触发上游限流）。
+        // Arcane 点具体某条资源时还会再请求 item detail，那时才解析那一条。
+        if (result.list[0]) {
+            const first = await resolvePlay(result.list[0].vod_id, inReq).catch(() => null);
+            if (first?.froms && first?.urls) {
+                result.list[0] = {...result.list[0], vod_play_from: first.froms, vod_play_url: first.urls};
+            }
+        }
         return result;
     }
 
-    const pack = decodeId(raw);
-    const id = pack?.id || String(raw || '');
-    if (!id) return {list: []};
-
-    const data = await api({ids: id});
-    const item = (Array.isArray(data.list) ? data.list : [])[0];
+    const res = await resolvePlay(raw, inReq);
+    const item = res.item;
     if (!item) return {list: []};
 
-    const url = realShareUrl(item.vod_play_url) || String(item.vod_play_url || '').replace(/^[^$]*\$/, '');
-    const key = panKeyOf(url, pack?.pan || item.vod_remarks?.split('-')[0]);
-    const name = getPanInfos().find((p) => p.key === key)?.name || cleanText(item.vod_play_from) || '网盘';
+    const pack = res.pack;
+    const url = res.shareUrl;
+    const remarks = cleanText(item.vod_remarks);
+    const key = panKeyOf(url, pack?.pan || remarks.split('-')[0]);
+    const panInfo = getPanInfos().find((p) => p.key === key);
 
-    return {
-        list: [{
-            vod_id: String(raw),
-            vod_name: cleanText(item.vod_name) || pack?.name || '万盘资源',
-            vod_pic: cleanText(item.vod_pic),
-            vod_remarks: cleanText(item.vod_remarks),
-            vod_content: cleanText(item.vod_content) || '万盘网盘资源',
-            vod_play_from: name,
-            vod_play_url: url ? `${name}$${url}` : '',
-        }],
+    const vod = {
+        vod_id: String(raw),
+        vod_name: cleanText(item.vod_name) || pack?.name || '万盘资源',
+        vod_pic: cleanText(item.vod_pic),
+        vod_remarks: remarks,
+        vod_content: cleanText(item.vod_content) || '万盘网盘资源',
     };
+    if (res.froms && res.urls) {
+        vod.vod_play_from = res.froms;
+        vod.vod_play_url = res.urls;
+    } else {
+        // 全部解析失败：不再伪造「资源 = 原始分享链接」的假线路（点播放必定无地址），
+        // 明确告诉用户是失效还是网盘未启用/不支持，并保留原分享地址方便复制。
+        const supported = Boolean(panInfo);
+        vod.vod_remarks = supported ? '分享已失效' : '暂不支持';
+        vod.vod_content = `${supported ? '分享链接已失效或解析失败' : '该网盘暂不支持在线播放'}${res.error ? `（${res.error}）` : ''}${url ? `\n${url}` : ''}`;
+    }
+    return {list: [vod]};
 }
 
 async function play(inReq) {
@@ -287,23 +290,26 @@ async function play(inReq) {
     const id = String(body.id || '').trim();
     if (!/^https?:\/\//i.test(id)) return panPlay(inReq);
 
-    // detail 已把线路名改成网盘名；这里再按 URL 兜底识别一次，避免老 id/其它客户端传错 flag
-    const key = panKeyOf(id, body.flag);
-    const name = getPanInfos().find((p) => p.key === key)?.name || body.flag;
-    // 必须传原 inReq：panPlay 内部要用 inReq.server.db，展开对象会丢掉 fastify 原型上的 server
+    // 兼容旧数据/外部调用仍传分享地址：先解析成文件 ID，再交给统一播放逻辑
     const oldFlag = body.flag;
-    body.flag = name || body.flag;
     try {
-        const result = await panPlay(inReq);
-        const hasUrl = Array.isArray(result?.url)
-            ? result.url.length > 0
-            : Boolean(result?.url);
-        if (hasUrl) return result;
+        const r = await panDetail([id], inReq);
+        const firstUrl = String(r?.urls || '').split('$$$')[0]?.split('#')[0] || '';
+        const playId = firstUrl.includes('$') ? firstUrl.split('$').slice(1).join('$') : '';
+        const playFlag = String(r?.froms || '').split('$$$')[0] || '';
+        if (playId && playFlag) {
+            body.id = playId;
+            body.flag = playFlag;
+            const result = await panPlay(inReq);
+            const hasUrl = Array.isArray(result?.url) ? result.url.length > 0 : Boolean(result?.url);
+            if (hasUrl) return result;
+        }
+        const reasons = (r?.errors || []).map((e) => e?.message).filter(Boolean);
+        return {parse: 0, url: [], error: [...new Set(reasons)].slice(0, 2).join('；') || '该分享无法播放'};
     } finally {
+        body.id = id;
         body.flag = oldFlag;
     }
-    // 未知网盘（如迅雷）：原样返回分享链接，交给客户端/网盘解析器处理
-    return {parse: 0, url: [['资源', id]]};
 }
 
 /** 轻量探活：打首页空查询，确认至少一个候选地址可用 */
