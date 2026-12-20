@@ -1,0 +1,43 @@
+# dependencies
+node_modules/
+
+# build outputs
+dist/
+dist.zip
+_sizeopt_src.zip
+
+# runtime databases / caches
+*.db.json
+meta.*.json
+.cache/
+dudb/
+js/
+.hudie_*.json
+.tmp-*
+
+# credentials & local device info
+credentials-backup.json
+.hg_tomato_device.json
+
+# backups / offline snapshots / screenshots
+_backup/
+_offsite/
+_shots/
+*.bak
+*.bak-*
+
+# logs
+*.log
+
+# local tooling / IDE
+.idea/
+.DS_Store
+
+# nested working repos / local config snapshots
+CatPawChiu/
+ChiuSc_Catpaw/
+.workbuddy/
+.workbuddy-ai/
+cfg2.json
+sources/
+vod_parallel_baidu/

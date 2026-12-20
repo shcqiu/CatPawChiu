@@ -1,0 +1,10 @@
+export const isAliLink = (shareUrl) => getPanEnabled('ali') && /www.alipan.com|www.aliyundrive.com/.test(shareUrl)
+export const isQuarkLink = (shareUrl) => getPanEnabled('quark') && shareUrl.includes('https://pan.quark.cn')
+export const isUcLink = (shareUrl) => getPanEnabled('uc') && shareUrl.includes('https://drive.uc.cn')
+export const isTyLink = (shareUrl) => getPanEnabled('tianyi') && shareUrl.includes('https://cloud.189.cn')
+export const isYdLink = (shareUrl) => getPanEnabled('yidong') && shareUrl.includes('yun.139.com')
+// 123 分享链接：老格式 www.123pan.com/s/xxx，2026-12 起新增 {uid}.share.123pan.cn/123pan/xxx
+export const is123Link = (shareUrl) => getPanEnabled('123') && /https?:\/\/(?:[\w-]+\.)*(?:123684\.com|123865\.com|123912\.com|123pan\.com|123pan\.cn|123592\.com)\/(?:s|123pan)\//i.test(String(shareUrl || ''))
+export const is115Link = (shareUrl) => getPanEnabled('115') && /115.com|anxia.com|115cdn.com/.test(shareUrl)
+export const isBaiduLink = (shareUrl) => getPanEnabled('baidu') && /pan\.baidu\.com/.test(shareUrl)
+export const isGuangyapanLink = (shareUrl) => /https?:\/\/www\.guangyapan\.com\/s\//.test(String(shareUrl || ''))

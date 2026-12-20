@@ -1,0 +1,200 @@
+/**
+ * 黄豆短剧（huangdou）— 从「聚合影视库」页面实现移植为本项目 spider 契约。
+ *
+ * 站点为 SSR HTML（无 API 签名）：
+ *   列表 /category/{slug}/           <article class="dm-card" data-article-id="...">
+ *   详情 /series/details/{id}.html   og:image + data-ep="N"
+ *   播放 /play/{id}/{ep}.m3u8        直链
+ *
+ * 注意：主站 hddj.tv 在部分网络环境会连接重置。请求失败时统一返回空列表，
+ * 不抛 5xx（沿用本项目站源异常降级约定）。
+ */
+import axios from 'axios';
+import {TIMEOUT_NORMAL} from '../../util/timeouts.js';
+
+const BASE = 'https://hddj.tv';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+const CATS = [
+    {t: 'all', name: '全部', path: '/'},
+    {t: 'yuandou', name: '黄豆原创', path: '/category/yuandou/'},
+    {t: 'up-zhubo', name: 'UP主播', path: '/category/up-zhubo/'},
+    {t: 'mgdj', name: '魔改短剧', path: '/category/mgdj/'},
+    {t: 'ai', name: 'AI短剧', path: '/category/ai/'},
+    {t: 'cbdj', name: '采编短剧', path: '/category/cbdj/'},
+    {t: 'real', name: '真人短剧', path: '/category/real/'},
+    {t: 'erciyuan', name: '动画', path: '/category/erciyuan/'},
+    {t: 'heiliao', name: '黑料', path: '/category/heiliao/'},
+    {t: 'vip-zone', name: 'VIP专区', path: '/category/vip-zone/'},
+];
+const CAT_MAP = Object.fromEntries(CATS.map((c) => [c.t, c]));
+
+const text = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+const num = (v, d = 1) => Math.max(1, Number.parseInt(v, 10) || d);
+const abs = (u) => {
+    const s = text(u);
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s)) return s;
+    if (s.startsWith('//')) return 'https:' + s;
+    return s.startsWith('/') ? BASE + s : BASE + '/' + s;
+};
+
+async function getHtml(path) {
+    const url = /^https?:\/\//i.test(path) ? path : BASE + (path.startsWith('/') ? path : '/' + path);
+    const resp = await axios.get(url, {
+        headers: {'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8', 'Accept-Language': 'zh-CN,zh;q=0.9', Referer: BASE + '/', Origin: BASE},
+        timeout: TIMEOUT_NORMAL,
+        validateStatus: () => true,
+    });
+    if (resp.status < 200 || resp.status >= 300) throw new Error(`HTTP ${resp.status}`);
+    return String(resp.data || '');
+}
+
+function parseCards(html) {
+    const out = [];
+    const seen = new Set();
+    const re = /<article[^>]*class="[^"]*dm-card[^"]*"[^>]*data-article-id="([a-zA-Z0-9]+)"([\s\S]*?)<\/article>/gi;
+    let m;
+    while ((m = re.exec(html))) {
+        const id = m[1];
+        if (seen.has(id)) continue;
+        const block = m[2] || '';
+        const tm = block.match(/aria-label="([^"]+)"/) || block.match(/\salt="([^"]+)"/) || block.match(/title="([^"]+)"/);
+        let title = tm ? text(tm[1]) : '';
+        if (!title) {
+            const t2 = block.match(/dm-card-title[\s\S]{0,160}?>([^<]{1,80})</);
+            if (t2) title = text(t2[1]);
+        }
+        const cm = block.match(/class="dm-card-img"[^>]*\ssrc="([^"]+)"/)
+            || block.match(/\ssrc="(https?:\/\/[^"]+\/upload\/[^"]+)"/)
+            || block.match(/\ssrc="([^"]+)"/);
+        let cover = cm ? cm[1] : '';
+        if (cover && /placeholder|assets\/sites/i.test(cover)) cover = '';
+        if (!title && !cover) continue;
+        seen.add(id);
+        out.push({vod_id: 'hd_' + id, vod_name: title || id, vod_pic: abs(cover), vod_remarks: '', type_name: '短剧', _hdId: id});
+    }
+    if (!out.length) {
+        const re2 = /data-article-id="([a-zA-Z0-9]+)"[\s\S]{0,500}?aria-label="([^"]+)"/gi;
+        while ((m = re2.exec(html))) {
+            const id = m[1];
+            if (seen.has(id)) continue;
+            seen.add(id);
+            out.push({vod_id: 'hd_' + id, vod_name: text(m[2]) || id, vod_pic: '', vod_remarks: '', type_name: '短剧', _hdId: id});
+        }
+    }
+    return out;
+}
+
+function parseDetail(html, id) {
+    let title = '';
+    const mt = html.match(/<h1[^>]*class="[^"]*dm-detail-title[^"]*"[^>]*>([\s\S]*?)<\/h1>/i)
+        || html.match(/property="og:title"\s+content="([^"]+)"/i)
+        || html.match(/<title>([^<]+)<\/title>/i);
+    if (mt) title = text(mt[1].replace(/<[^>]+>/g, '')).replace(/\s*[-|_].*$/, '');
+    let cover = '';
+    const mc = html.match(/property="og:image"\s+content="([^"]+)"/i)
+        || html.match(/class="dm-detail-cover[^"]*"[^>]*>[\s\S]{0,200}?src="([^"]+)"/i);
+    if (mc) cover = abs(mc[1]);
+    const eps = [];
+    const seen = new Set();
+    let re = /class="dm-ep[^"]*"[^>]*href="\/watch\/details\/[^"]+\?ep=(\d+)"[^>]*data-ep="(\d+)"/g;
+    let m;
+    while ((m = re.exec(html))) {
+        const n = num(m[2] || m[1]);
+        if (!seen.has(n)) { seen.add(n); eps.push(n); }
+    }
+    if (!eps.length) {
+        re = /data-ep="(\d+)"/g;
+        while ((m = re.exec(html))) {
+            const n = num(m[1]);
+            if (!seen.has(n)) { seen.add(n); eps.push(n); }
+        }
+    }
+    eps.sort((a, b) => a - b);
+    return {title: title || id, cover, eps};
+}
+
+async function home(inReq) {
+    const classes = CATS.map((c) => ({type_id: c.t, type_name: c.name}));
+    const values = classes.map((c) => ({n: c.type_name, v: c.type_id}));
+    const result = {class: classes, filters: {all: [{key: 'class', name: '', init: 'all', value: values}]}, list: []};
+    try { result.list = parseCards(await getHtml(CAT_MAP.all.path)); } catch (e) { console.error('huangdou home failed:', e.message); }
+    return result;
+}
+
+async function category(inReq) {
+    const body = inReq.body || {};
+    const page = num(body.page);
+    const id = text(body.filters?.class || body.id || 'all');
+    const meta = CAT_MAP[id] || CAT_MAP.all;
+    let path = meta.path;
+    if (page > 1) path += (path.includes('?') ? '&' : '?') + 'page=' + page;
+    try {
+        const list = parseCards(await getHtml(path));
+        return {page, pagecount: list.length >= 20 ? page + 1 : page, limit: 20, total: 0, list};
+    } catch (e) {
+        console.error('huangdou category failed:', id, e.message);
+        return {page, pagecount: page, limit: 20, total: 0, list: []};
+    }
+}
+
+async function detail(inReq) {
+    const raw = inReq.body?.id;
+    const ids = Array.isArray(raw) ? raw : [raw];
+    const list = [];
+    for (const item of ids) {
+        const id = text(item).replace(/^hd_/, '');
+        if (!id) continue;
+        try {
+            const d = parseDetail(await getHtml('/series/details/' + encodeURIComponent(id) + '.html'), id);
+            const eps = d.eps.map((n) => `第${n}集$${n}`).join('#');
+            list.push({
+                vod_id: 'hd_' + id,
+                vod_name: d.title,
+                vod_pic: d.cover,
+                vod_remarks: d.eps.length ? `共${d.eps.length}集` : '',
+                type_name: '短剧',
+                vod_play_from: eps ? '黄豆' : '',
+                vod_play_url: eps,
+            });
+        } catch (e) {
+            console.error('huangdou detail failed:', id, e.message);
+        }
+    }
+    return {list};
+}
+
+async function play(inReq) {
+    const raw = text(inReq.body?.id).replace(/^hd_/, '');
+    const parts = raw.split('$');
+    const id = parts[0];
+    const ep = num(parts[1]);
+    if (!id) return {parse: 0, url: '', header: {}};
+    return {parse: 0, url: `${BASE}/play/${encodeURIComponent(id)}/${ep}.m3u8`, header: {'User-Agent': UA, Referer: BASE + '/', Origin: BASE}};
+}
+
+async function search(inReq) {
+    const kw = text(inReq.body?.wd || inReq.body?.keyword).toLowerCase();
+    const page = num(inReq.body?.page);
+    if (!kw) return {page, pagecount: 1, limit: 20, total: 0, list: []};
+    try {
+        const list = parseCards(await getHtml('/')).filter((v) => (v.vod_name || '').toLowerCase().includes(kw));
+        return {page, pagecount: 1, limit: list.length || 20, total: list.length, list};
+    } catch (e) {
+        console.error('huangdou search failed:', e.message);
+        return {page, pagecount: 1, limit: 20, total: 0, list: []};
+    }
+}
+
+export default {
+    meta: {key: 'huangdou', name: '黄豆短剧', type: 3},
+    api: async (fastify) => {
+        fastify.post('/init', async () => ({}));
+        fastify.post('/home', home);
+        fastify.post('/category', category);
+        fastify.post('/detail', detail);
+        fastify.post('/play', play);
+        fastify.post('/search', search);
+    },
+};

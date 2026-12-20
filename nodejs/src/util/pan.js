@@ -1,0 +1,387 @@
+import { IOS_UA, isEmpty} from './misc.js';
+import * as Ali from './ali.js';
+import * as Quark from './quark.js';
+import * as UC from './uc.js';
+import {Cloud, initCloud} from "./cloud.js";
+import {Yun, initYun} from "./yun.js";
+import {initPan123Cloud, Pan} from "./pan123.js";
+import * as Y115 from './115.js';
+import * as Baidu from './baidu.js';
+import {videosHandle} from "./utils.js";
+import * as Gy from './guangyapan-share.js';
+import {is115Link, is123Link, isAliLink, isBaiduLink, isQuarkLink, isTyLink, isUcLink, isYdLink} from "./linkDetect.js";
+import {settledLimit} from './limit.js';
+
+// getPanName 由 src/index.js 在启动时挂到 globalThis；独立实例/测试环境未注入时给个同步兜底，
+// 避免裸调用 ReferenceError（线上仍优先用注入的中文显示名）。
+const getPanName = (key) => {
+    try { return globalThis.getPanName?.(key) || key; } catch (e) { return key; }
+};
+
+export { isEmpty };
+export const ua = IOS_UA;
+
+/**
+ * 搜索结果去重键：忽略提取码（pwd/password）与片段，只保留分享本体。
+ * 各搜索源统一用它，避免同一分享因「带码/不带码」被当成两条重复条目。
+ */
+export function shareKey(raw) {
+    try {
+        const s = String(raw || '').trim();
+        const i = s.search(/[?#]/);
+        const base = i >= 0 ? s.slice(0, i) : s;
+        const u = new URL(base);
+        u.hash = '';
+        // 只剔除提取码类参数，其它查询参数（如百度 shareid）保留，避免误合并不同资源
+        for (const k of [...u.searchParams.keys()]) {
+            if (/^(pwd|password|passcode|code)$/i.test(k)) u.searchParams.delete(k);
+        }
+        u.searchParams.sort();
+        return u.toString().replace(/\/$/, '');
+    } catch (_) {
+        return String(raw || '').trim().split('?')[0].split('#')[0];
+    }
+}
+
+export async function init(inReq, _outResp) {
+    return {};
+}
+
+/** 详情页最多同时解析 4 个网盘链接：原来全并发，一部片子挂 6 个网盘时会一起打出去 */
+const PAN_DETAIL_CONCURRENCY = 4;
+
+/**
+ * 网盘线路名：每个网盘只保留一条最优线路（2026-12-19 按用户要求精简）。
+ * 之前一个分享会展开「原画 / 极速 / 无限」多条，详情页线路列表太长；
+ * 现在每家只留一条：百度=无限速、夸克=原画、UC/优汐=无限速。
+ * 后缀语义不变，playModeForFlag 仍按「无限/原画」强制选解析通道：
+ *   - `${n}无限` 含「无限」→ infinite 通道（原 `${n}原画(无限)`）
+ *   - `${n}原画` 含「原画」→ 原画通道
+ * 前缀 n 是网盘配置名（百度/夸克/优汐…），flagIs 用它判断网盘类型，保持不变。
+ */
+const PAN_LINE_VARIANTS = {
+    baidu: (n) => [`${n}无限`],
+    quark: (n) => [`${n}原画`],
+    uc: (n) => [`${n}无限`],
+    yidong: (n) => [`${n}原画`, `${n}极速`],
+};
+function lineVariants(key, name) {
+    const make = PAN_LINE_VARIANTS[key];
+    return make ? make(name) : [name];
+}
+
+export async function detail(shareUrls, req) {
+    shareUrls = !Array.isArray(shareUrls) ? [shareUrls] : shareUrls;
+    const shareUrlsWithMoreInfo = shareUrls.map(url => {
+        const key = getPanInfos().find(pan => pan.validator(url))?.key
+        return {
+            key,
+            url,
+            order: globalThis.Pans.findIndex(pan => pan.key === key)
+        }
+    }).filter(item => item.key)
+    shareUrlsWithMoreInfo.sort((a, b) => a.order - b.order);
+    shareUrls = shareUrlsWithMoreInfo.map(item => item.url)
+
+    const froms = [];
+    const urls = [];
+
+    /**
+     * 每个分享链接独立解析，并发上限 PAN_DETAIL_CONCURRENCY（4）。
+     *
+     * 旧实现是 `for (const shareUrl of shareUrls)` 串行 await：一部片子常挂 3~6 个网盘，
+     * 每个都要「请求分享页 → 拉目录 → 换直链」，单条 1.5~3s，串起来就是 5~15s，
+     * 这是详情页打开慢的主因。上游同名源用 Promise.allSettled 全并发，这里对齐。
+     *
+     * 并发后仍按原数组顺序收集结果，保证线路顺序与网盘优先级一致（客户端默认选第一条）。
+     * 单个链接失败不影响其它线路。
+     */
+    const settled = await settledLimit(shareUrls, PAN_DETAIL_CONCURRENCY, async (shareUrl) => {
+        const out = {froms: [], urls: []};
+        const push = (data, key) => {
+            if (data && data.from && data.url) {
+                for (const from of lineVariants(key, String(data.from))) {
+                    out.froms.push(from);
+                    out.urls.push(data.url);
+                }
+            }
+        };
+        try {
+            if (isAliLink(shareUrl)) {
+                push(await Ali.detail(shareUrl), 'ali');
+            } else if (isQuarkLink(shareUrl)) {
+                if (req?.server) await Quark.initQuark({server: req.server});
+                push(await Quark.detail(shareUrl), 'quark');
+            } else if (isUcLink(shareUrl)) {
+                push(await UC.detail(shareUrl), 'uc');
+            } else if (isTyLink(shareUrl)) {
+                const shareData = await Cloud.getShareData(shareUrl);
+                if (shareData) {
+                    const panName = await getPanName('tianyi');
+                    Object.keys(shareData).forEach(it => push(videosHandle(panName, shareData[it]), 'tianyi'));
+                }
+            } else if (isYdLink(shareUrl)) {
+                const shareData = await Yun.getShareData(shareUrl);
+                const panName = await getPanName('yidong');
+                Object.keys(shareData).forEach(it => push(videosHandle(panName, shareData[it]), 'yidong'));
+            } else if (is123Link(shareUrl)) {
+                const shareData = await Pan.getShareData(shareUrl);
+                const files = await Pan.getFilesByShareUrl(shareData);
+                const panName = await getPanName('123');
+                Object.keys(files).forEach(it => push(videosHandle(panName, files[it]), '123'));
+            } else if (is115Link(shareUrl)) {
+                push(await Y115.detail(shareUrl), '115');
+            } else if (isBaiduLink(shareUrl)) {
+                push(await Baidu.detail(shareUrl, req), 'baidu');
+            } else if (Gy.isShareLink(shareUrl)) {
+                // 光鸭分享：列目录 → 文件名$shareId*code*token*fileId，播放时再转存取直链
+                push(await Gy.detail(shareUrl, req?.server || req), 'guangyapan');
+            }
+        } catch (e) {
+            // 单个网盘解析失败（链接失效 / 站点改版 / 未登录）不能拖垮整条 detail
+            console.error('[pan] detail 解析失败:', shareUrl, e?.message || e);
+        }
+        return out;
+    });
+
+    // 按原顺序合并，保证线路优先级不被并发打乱
+    for (const r of settled) {
+        if (r.status !== 'fulfilled' || !r.value) continue;
+        froms.push(...r.value.froms);
+        urls.push(...r.value.urls);
+    }
+    // 牛二式编号：同名的「夸克原画 / 百度原画(无限)」按第几个分享追加 #01/#02
+    const nameCount = new Map();
+    froms.forEach((item) => nameCount.set(item, (nameCount.get(item) || 0) + 1));
+    const nameSeen = new Map();
+    const finalFroms = froms.map((item) => {
+        const total = nameCount.get(item) || 0;
+        if (total <= 1) return item;
+        const n = (nameSeen.get(item) || 0) + 1;
+        nameSeen.set(item, n);
+        return `${item}#${String(n).padStart(2, '0')}`;
+    });
+
+    return {
+        froms: finalFroms.join('$$$'),
+        urls: urls.join('$$$'),
+        // 回填原始分享链接，push 源用来做 vod_links
+        links: shareUrls
+    };
+}
+
+export async function proxy(inReq, _outResp) {
+    const site = inReq.params.site;
+    if (site == 'ali') {
+        return await Ali.proxy(inReq, _outResp);
+    } else if (site == 'quark') {
+        return await Quark.proxy(inReq, _outResp);
+    } else if (site == 'uc') {
+        return await UC.proxy(inReq, _outResp);
+    } else if (site == 'baidu') {
+        return await Baidu.proxy(inReq, _outResp);
+    } else if (site == 'guangyapan') {
+        return await Gy.proxy(inReq, _outResp);
+    }
+}
+
+/** 线路名是否属于某个网盘（getPanName 可能返回 undefined，不能直接 startsWith） */
+async function flagIs(flag, panKey) {
+    const name = await getPanName(panKey);
+    return Boolean(name) && flag.startsWith(name);
+}
+
+export async function play(inReq, _outResp) {
+    const flag = String(inReq.body?.flag || '');
+    const id = String(inReq.body?.id || '');
+    if (!flag) {
+        return {parse: 0, url: []};
+    }
+    // 光鸭线路名是「光鸭无限 / 光鸭原画」，与网盘配置名无关，直接按前缀接管
+    if (flag.startsWith('光鸭')) {
+        return await Gy.play(inReq, _outResp);
+    }
+    if (await flagIs(flag, 'ali')) {
+        return await Ali.play(inReq, _outResp);
+    } else if (await flagIs(flag, 'quark')) {
+        return await Quark.play(inReq, _outResp);
+    } else if (await flagIs(flag, 'uc')) {
+        return await UC.play(inReq, _outResp);
+    } else if (await flagIs(flag, 'tianyi')) {
+        const ids = id.split('*');
+        await initCloud(inReq)
+        const url = await Cloud.getShareUrl(ids[0], ids[1]);
+        return {
+            parse: 0,
+            url: ['原画', url],
+        }
+    } else if (await flagIs(flag, 'yidong')) {
+        await initYun(inReq);
+        // vod_id 形如 contentId*linkID*path*coType*suffix，path/coType/suffix 是 dlFromOutLinkV3 取原画直链必需的字段
+        const [contentId, linkID, path = '', coType = '', suffix = ''] = id.split('*');
+        // 牛二式线路：移动原画=官方转码，移动极速=原文件直链
+        const forceOriginal = /原画/.test(flag) && !/极速/.test(flag);
+        // ISO 原文件客户端播不了，本项目没做 ISO 本地流，ISO 仍走官方转码
+        const isIso = String(suffix).toLowerCase() === 'iso';
+        const useTranscode = forceOriginal || isIso;
+        const url = useTranscode
+            ? await Yun.getSharePlayByContentInfo(contentId, linkID)
+            : await Yun.getSharePlay(contentId, linkID, path);
+        if (!url) {
+            return {parse: 0, url: [], error: '移动网盘未返回可用播放地址'};
+        }
+        return {
+            parse: 0,
+            url: [useTranscode ? '原画' : '极速', url],
+        }
+    } else if (await flagIs(flag, '123')) {
+        await initPan123Cloud(inReq)
+        const ids = id.split('*');
+        let url = null;
+        try {
+            url = await Pan.getDownload(...ids);
+        } catch (e) {
+            console.warn('[pan123] download:', e?.message);
+        }
+        // 分享方提取流量不足时 download/info 会返回空，改走官方播放信息
+        if (!url) {
+            try {
+                const list = await Pan.getLiveTranscoding(...ids);
+                url = Array.isArray(list) ? list.find(x => x?.url)?.url : '';
+            } catch (e) {
+                console.warn('[pan123] transcoding:', e?.message);
+            }
+        }
+        if (!url) return {parse: 0, url: [], error: '123 云盘取链失败：分享方提取流量不足或文件已失效'};
+        return {
+            parse: 0,
+            url: ['原画', url],
+            header: {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36'},
+        }
+    } else if (await flagIs(flag, '115')) {
+        return await Y115.play(inReq, _outResp);
+    } else if (await flagIs(flag, 'baidu')) {
+        return await Baidu.play(inReq, _outResp);
+    }
+}
+
+export async function test(inReq, outResp) {
+    try {
+        const prefix = inReq.server.prefix;
+        const dataResult = {};
+        let resp = await inReq.server.inject().post(`${prefix}/init`);
+        dataResult.init = resp.json();
+        printErr(resp.json());
+        resp = await inReq.server.inject().post(`${prefix}/home`);
+        dataResult.home = resp.json();
+        printErr(resp.json());
+        let detailCalled = false;
+        if (dataResult.home.class && dataResult.home.class.length > 0) {
+            const typeId = dataResult.home.class[0].type_id;
+            let filters = {};
+            if (dataResult.home.filters) {
+                let filter = dataResult.home.filters[typeId];
+                if (filter) {
+                    for (const filterCfg of filter) {
+                        const initValue = filterCfg.init;
+                        if (!initValue) continue;
+                        for (const value of filterCfg.value) {
+                            if (value.v == initValue) {
+                                filters[filterCfg.key] = initValue;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            resp = await inReq.server.inject().post(`${prefix}/category`).payload({
+                id: typeId,
+                page: 1,
+                filter: true,
+                filters: filters,
+            });
+            dataResult.category = resp.json();
+            printErr(resp.json());
+            if (dataResult.category.list.length > 0) {
+                detailCalled = true;
+                const vodId = dataResult.category.list[0].vod_id;
+                await detailTest(inReq, vodId, dataResult);
+            }
+        }
+        resp = await inReq.server.inject().post(`${prefix}/search`).payload({
+            wd: '仙逆',
+            page: 1,
+        });
+        dataResult.search = resp.json();
+        if (!detailCalled && dataResult.search.list.length > 0) {
+            const vodId = dataResult.search.list[0].vod_id;
+            await detailTest(inReq, vodId, dataResult);
+        }
+        printErr(resp.json());
+        return dataResult;
+    } catch (err) {
+        console.error(err);
+        outResp.code(500);
+        return { err: err.message, tip: 'check debug console output' };
+    }
+}
+
+async function detailTest(inReq, vodId, dataResult) {
+    const prefix = inReq.server.prefix;
+    let resp = await inReq.server.inject().post(`${prefix}/detail`).payload({
+        id: vodId,
+    });
+    dataResult.detail = resp.json();
+    printErr(resp.json());
+    if (dataResult.detail.list && dataResult.detail.list.length > 0) {
+        dataResult.play = [];
+        for (const vod of dataResult.detail.list) {
+            const flags = vod.vod_play_from.split('$$$');
+            const ids = vod.vod_play_url.split('$$$');
+            for (let j = 0; j < flags.length; j++) {
+                const flag = flags[j];
+                const urls = ids[j].split('#');
+                for (let i = 0; i < urls.length && i < 2; i++) {
+                    resp = await inReq.server
+                        .inject()
+                        .post(`${prefix}/play`)
+                        .payload({
+                            flag: flag,
+                            id: urls[i].split('$')[1],
+                        });
+                    dataResult.play.push(resp.json());
+                }
+            }
+        }
+    }
+}
+
+function printErr(json) {
+    if (json.statusCode && json.statusCode == 500) {
+        console.error(json);
+    }
+}
+
+// 网盘信息表会被每个链接解析反复用到（tgsou 一个帖子可能有十几条链接），
+// 依赖的 globalThis.Pans 只会在配置端改动，按清单内容做缓存
+let panInfoCache = null;
+let panInfoCacheKey = '';
+
+export const getPanInfos = () => {
+    const pans = globalThis.Pans || [];
+    const cacheKey = pans.map(p => `${p.key}:${p.name}`).join('|');
+    if (panInfoCache && panInfoCacheKey === cacheKey) return panInfoCache;
+    panInfoCacheKey = cacheKey;
+    panInfoCache = [
+        {key: 'yidong', name: getPanName('yidong'), validator: isYdLink, 'pic': 'https://yun.139.com/w/static/img/LOGO.png'},
+        {key: 'tianyi', name: getPanName('tianyi'), validator: isTyLink, pic: 'https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/a8/fa/f0/a8faf032-0fa4-d9c5-ac70-920d9c84dff1/AppIcon-0-0-1x_U007emarketing-0-7-0-0-sRGB-85-220.png/350x350.png'},
+        {key: '115', name: getPanName('115'), validator: is115Link, pic: 'https://img.pcsoft.com.cn/soft/202104/093230-608b5e2ed5912.jpg'},
+        {key: 'quark', name: getPanName('quark'), validator: isQuarkLink, pic: 'https://ts1.cn.mm.bing.net/th/id/R-C.a0d60e6a72806738e6f0b711a979bdf5?rik=lp5C9t5sYlkrLw&riu=http%3a%2f%2fpic.2265.com%2fupload%2f2020-10%2f202010151719492792.png&ehk=Pv6rq3JxJvKe2y1QsdzssyZ4Ez4cwiKWmIvK0aMgxi0%3d&risl=&pid=ImgRaw&r=0'},
+        {key: 'uc', name: getPanName('uc'), validator: isUcLink, pic: 'https://ts1.cn.mm.bing.net/th/id/R-C.421c96e47df7c9719403654ee4f7c281?rik=yiiEoGCTgDDc3w&riu=http%3a%2f%2fpic.9663.com%2fupload%2f2023-5%2f20235111411256277.png&ehk=R81N%2flXMrl%2bxpRlST8DtHXDfab6rzaMb83gihuD71Fk%3d&risl=&pid=ImgRaw&r=0'},
+        {key: 'ali', name: getPanName('ali'), validator: isAliLink, pic: 'https://inews.gtimg.com/newsapp_bt/0/13263837859/1000'},
+        {key: '123', name: getPanName('123'), validator: is123Link, pic: 'https://statics.123957.com/static/favicon.ico'},
+        {key: 'baidu', name: getPanName('baidu'), validator: isBaiduLink, pic: 'https://nd-static.bdstatic.com/m-static/disk-home/img/logo.png'},
+        {key: 'guangyapan', name: '光鸭', validator: Gy.isShareLink, pic: 'https://account.guangyapan.com/favicon.ico'},
+    ];
+    return panInfoCache;
+};

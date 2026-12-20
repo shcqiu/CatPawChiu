@@ -1,0 +1,190 @@
+/**
+ * 我的网盘：把已登录网盘（9 家）的目录直接当影视源浏览播放
+ *
+ * vod_id 编码（payload 用 base64url 装 JSON，避免路径里的 / 与 @ 干扰分隔符）：
+ *   根目录  root@@@<pan>
+ *   目录    folder@@@<pan>@@@<base64url({f:目录id,n:名称})>
+ *   文件    file@@@<pan>@@@<base64url({f:文件id,n:名称,x:附加信息})>
+ */
+import {ADAPTERS, PAN_ORDER, categoryName} from '../../util/drive/index.js';
+import {isVideo, fmtSize} from '../../util/drive/common.js';
+
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const unb64 = (s) => {
+    try {
+        return JSON.parse(Buffer.from(String(s || ''), 'base64url').toString('utf8'));
+    } catch (e) {
+        return null;
+    }
+};
+
+const encRoot = (pan) => `root@@@${pan}`;
+const encFolder = (pan, fid, name) => `folder@@@${pan}@@@${b64({f: fid, n: name || ''})}`;
+const encFile = (pan, fid, name, extra) => `file@@@${pan}@@@${b64({f: fid, n: name || '', x: extra || ''})}`;
+
+function parseId(id) {
+    const raw = String(id || '');
+    const idx = raw.indexOf('@@@');
+    if (idx < 0) return null;
+    const kind = raw.slice(0, idx);
+    const rest = raw.slice(idx + 3);
+    if (kind === 'root') return {kind: 'root', pan: rest, fid: ''};
+    const cut = rest.indexOf('@@@');
+    if (cut < 0) return null;
+    const pan = rest.slice(0, cut);
+    const payload = unb64(rest.slice(cut + 3));
+    if (!pan || !payload) return null;
+    return {kind, pan, fid: payload.f || '', name: payload.n || '', extra: payload.x || ''};
+}
+
+const panName = (pan) => ADAPTERS[pan]?.meta?.name || pan;
+
+const toVod = (pan, it) => {
+    if (it.dir) {
+        return {
+            vod_id: encFolder(pan, it.id, it.name),
+            vod_name: it.name,
+            vod_pic: '',
+            vod_remarks: `${panName(pan)} · 目录`,
+            cate: {id: encFolder(pan, it.id, it.name), name: it.name},
+        };
+    }
+    return {
+        vod_id: encFile(pan, it.id, it.name, it.pickcode),
+        vod_name: it.name,
+        vod_pic: '',
+        vod_remarks: fmtSize(it.size) || panName(pan),
+    };
+};
+
+/** 取某盘的某目录内容（统一过滤：目录 + 视频文件） */
+async function listDir(server, pan, fid, page) {
+    const ad = ADAPTERS[pan];
+    if (!ad) throw new Error(`不支持的网盘：${pan}`);
+    const {items = [], total = 0} = await ad.list(server, fid, page);
+    return {
+        total,
+        items: items.filter(it => it.name && (it.dir || isVideo(it.name))),
+    };
+}
+
+export default {
+    meta: {
+        key: 'mycloud',
+        name: '我的网盘',
+        type: 3,
+        searchable: false,
+    },
+    api: async (fastify) => {
+        fastify.post('/init', async () => ({}));
+
+        /** 分类：只列出已登录的盘 */
+        fastify.post('/home', async (req, res) => {
+            const classes = [];
+            for (const pan of PAN_ORDER) {
+                const ad = ADAPTERS[pan];
+                if (!ad) continue;
+                let ok = false;
+                try {
+                    ok = await ad.ready(req.server);
+                } catch (e) {
+                    ok = false;
+                }
+                if (ok) classes.push({type_id: encRoot(pan), type_name: categoryName(pan)});
+            }
+            res.send({class: classes, list: []});
+        });
+
+        fastify.post('/category', async (req, res) => {
+            const page = Number(req.body?.page) || 1;
+            const parsed = parseId(req.body?.id);
+            if (!parsed || !ADAPTERS[parsed.pan]) return res.send({page: 1, pagecount: 1, list: []});
+            const fid = parsed.kind === 'root' ? (ADAPTERS[parsed.pan].meta.root || '') : parsed.fid;
+            try {
+                const {items, total} = await listDir(req.server, parsed.pan, fid, page);
+                res.send({
+                    page,
+                    pagecount: total > page * 100 ? page + 1 : page,
+                    limit: 100,
+                    total: total || items.length,
+                    list: items.map(it => toVod(parsed.pan, it)),
+                });
+            } catch (e) {
+                console.warn('[mycloud] category', parsed.pan, e.message);
+                res.send({page: 1, pagecount: 1, list: []});
+            }
+        });
+
+        fastify.post('/detail', async (req, res) => {
+            const parsed = parseId(req.body?.id);
+            if (!parsed || !ADAPTERS[parsed.pan]) return res.send({list: []});
+
+            if (parsed.kind === 'root' || parsed.kind === 'folder') {
+                const fid = parsed.kind === 'root' ? (ADAPTERS[parsed.pan].meta.root || '') : parsed.fid;
+                try {
+                    const {items} = await listDir(req.server, parsed.pan, fid, 1);
+                    return res.send({
+                        list: items.map(it => toVod(parsed.pan, it)),
+                        header: {title: parsed.name || categoryName(parsed.pan)},
+                    });
+                } catch (e) {
+                    console.warn('[mycloud] detail', parsed.pan, e.message);
+                    return res.send({list: []});
+                }
+            }
+
+            res.send({
+                list: [{
+                    vod_id: req.body.id,
+                    vod_name: parsed.name,
+                    vod_pic: '',
+                    vod_content: `${panName(parsed.pan)} · ${parsed.name}`,
+                    vod_play_from: panName(parsed.pan),
+                    vod_play_url: `正片$${req.body.id}`,
+                }],
+            });
+        });
+
+        fastify.post('/play', async (req, res) => {
+            const parsed = parseId(req.body?.id);
+            if (!parsed || parsed.kind !== 'file' || !ADAPTERS[parsed.pan]) {
+                return res.send({parse: 0, url: []});
+            }
+            try {
+                const {url, headers} = await ADAPTERS[parsed.pan].link(req.server, {
+                    id: parsed.fid,
+                    name: parsed.name,
+                    pickcode: parsed.extra,
+                });
+                res.send({
+                    parse: 0,
+                    url: ['原画', url],
+                    header: headers || {},
+                });
+            } catch (e) {
+                console.warn('[mycloud] play', parsed.pan, e.message);
+                res.send({parse: 0, url: [], error: e.message});
+            }
+        });
+
+        fastify.post('/search', async (req, res) => {
+            res.send({page: 1, pagecount: 1, list: []});
+        });
+
+        /** 调试：?pan=quark&fid=... 直接看某盘目录原始结果 */
+        fastify.get('/debug', async (req, res) => {
+            const pan = String(req.query?.pan || 'quark');
+            const ad = ADAPTERS[pan];
+            if (!ad) return res.send({code: 1, message: `未知网盘：${pan}`});
+            try {
+                const ready = await ad.ready(req.server);
+                if (!ready) return res.send({code: 1, message: `${panName(pan)}未登录`});
+                const fid = String(req.query?.fid ?? ad.meta.root ?? '');
+                const r = await ad.list(req.server, fid, 1);
+                res.send({code: 0, data: {pan, fid, total: r.total, items: r.items.slice(0, 30)}});
+            } catch (e) {
+                res.send({code: 1, message: e.message});
+            }
+        });
+    },
+};

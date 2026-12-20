@@ -1,0 +1,92 @@
+/**
+ * 站源分类（配置中心「站源列表」按分类分区展示）
+ *
+ * 分类只影响配置页的视觉分组与名字后缀，不参与客户端排序。
+ * 用户在配置端把站源拖到别的分类时，会以 `group` 字段存进 `/sites/list`，
+ * 后端优先读这个覆盖值，没有覆盖才用这里的默认归类。
+ *
+ * 归类依据
+ *   网盘 —— 靠网盘分享链接取资源
+ *   影视 —— 站点直连 / CMS / T4 采集接口（用户自填名称的动态源也走这里）
+ *   短剧 —— 专门的竖屏短剧源（红果短剧）；带短剧频道的综合站仍留在影视
+ *   直播 —— 直播聚合
+ *   搜索 —— 网盘搜索引擎
+ *   音乐 —— type 30~39 的音乐源
+ *   EMBY —— 媒体服务器（配置端「+ 添加 → Emby」，服务器都挂在这一个源下）
+ *   其他 —— Telegram 频道 / 群组类、站内配置与推送等杂项（固定排最后）
+ *
+ * 未登记的 key 一律落到「影视」（T4 / CMS 这类用户自填名称的动态源没有固定 key，
+ * 也正好走这条兜底）。
+ */
+export const SOURCE_GROUPS = ['网盘', '影视', '动漫', '短剧', '直播', '搜索', '音乐', 'EMBY', '其他'];
+
+const PAN = [
+    // 本项目自建 / 网盘相关
+    'muou', 'mogg', 'wogg', 'mycloud',
+    // 豆瓣推荐：配置端已把它拖进「网盘」区，跟随部署库
+    'douban',
+    // 账号密码登录型资源索引站
+    'gying',
+    // 上游「盘」类站源
+    'woniu', 'libvio', '4kzn', 'guanying', 'jutoushe',
+    '123ypzysq', 'miniyingshi',
+    // 本项目 DYXS2 七站（同属网盘搜索站）；蜡笔 / 闪电 已于 2026-12-13 移除
+    'duoduo', 'ouge', 'huajuan', 'huban', 'xiaoban',
+    // 上游源网盘资源站（Cookie / 账号密码型）；盘链、123臻藏阁、鸭社已于 2026-12-19 移除
+    'jying',
+    // 配置端把这两个 4K 源拖进「网盘」区（2026-12-06，显示名后缀随之变 [网盘]）
+    'yidong_4k', 'pomo_pan',
+    // 2026-12-17 观影视界：网盘资源聚合搜索站（夸克/百度/光鸭）
+    'gyweb',
+    // 2026-12-18 从牛二包移植的 4K 网盘聚合源（快映4K、多多4K 已移除）
+    'qwmkv', 'pianku', 'jutou',
+];
+
+/** Telegram 频道 / 群组 / 视频（归类名为「其他」） */
+const TG = ['tgchannel', 'tgsou', 'tgvideo'];
+
+/**
+ * 「其他」区的非 TG 站源：配置入口、推送、听友 FM。
+ * 跟随 2026-12-06 部署库（陌上尘 /sites/list 里这三条都带 group=其他）。
+ */
+const OTHER = ['baseset', 'push', 'tingyoufm'];
+
+/** 竖屏短剧站：只收专门做短剧的源；红果短剧在上游 runtime 里的 key 就是 hongguo */
+const SHORT_DRAMA = ['hongguo', 'xingya', 'baoduanju', 'duanjuqimiao', 'manjuhuolong', 'jinguoduanju', 'huangdou', 'chengguo'];
+
+/** 媒体服务器（Emby）：添加的服务器都挂在这一个源下，单独成一类 */
+const EMBY = ['emby'];
+
+/** 动漫专栏：上游「直」动漫共和国（dmghg）单独成组 */
+const ANIME = ['dmghg'];
+
+/** 网盘搜索引擎 */
+// mipan = 从上游包移植的觅盘（mipan.so 搜索），爱看 ikanbot 属影视直连走默认分组
+// wanpan = 万盘，跟随 2026-12-06 部署库归到「搜索」
+const SEARCH = ['jjsou', 'quanpansou', 'pansou', 'mipan', 'wanpan'];
+
+// kafei（咖啡）在配置端归到「直播」区，跟随部署库
+const LIVE = ['kafei', 'live', 'douyu', 'huya', 'douyinlive', 'BiliLive'];
+
+const MUSIC = [];
+
+const GROUP_MAP = {};
+for (const k of PAN) GROUP_MAP[k] = '网盘';
+for (const k of TG) GROUP_MAP[k] = '其他';
+for (const k of OTHER) GROUP_MAP[k] = '其他';
+for (const k of SEARCH) GROUP_MAP[k] = '搜索';
+for (const k of LIVE) GROUP_MAP[k] = '直播';
+for (const k of SHORT_DRAMA) GROUP_MAP[k] = '短剧';
+for (const k of MUSIC) GROUP_MAP[k] = '音乐';
+for (const k of EMBY) GROUP_MAP[k] = 'EMBY';
+for (const k of ANIME) GROUP_MAP[k] = '动漫';
+
+/** 裸 key（去掉 nodejs_ 前缀）对应的分类 */
+export function groupOf(key) {
+    const k = String(key || '').replace(/^nodejs_/, '');
+    // Emby 现在是一个源统管所有服务器；将来若按服务器拆源（emby_xxx），也归到 EMBY
+    if (/^emby(_|$)/.test(k)) return 'EMBY';
+    return GROUP_MAP[k] || '影视';
+}
+
+export default SOURCE_GROUPS;

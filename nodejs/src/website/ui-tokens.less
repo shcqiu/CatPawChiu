@@ -1,0 +1,309 @@
+/**
+ * 配置中心视觉规范（第二节：配色 / 字号 / 圆角 / 间距 / 数字对齐 / 滚动条）
+ *
+ * 为什么单独一个文件：
+ *   1. App.less 已经 1300+ 行，视觉规范混进去以后不好维护；
+ *   2. 想整套回退只需删掉 App.less 首行的 @import，其它代码不受影响。
+ *
+ * 只做「不侵入组件」的全局调整：变量、元素选择器、属性选择器。
+ * 不覆盖具体业务类名，避免和已有样式打架。
+ */
+
+/* ---------- 1. 色板：暖灰底 + 琥珀/青双强调（浅色控制台） ---------- */
+:root {
+  --ui-bg: #efede8;          /* 页面底色 */
+  --ui-surface: #f7f6f2;     /* 卡片/面板 */
+  --ui-line: #cfcdc6;        /* 分隔线、描边 */
+  --ui-line-strong: #b8b6ae;
+
+  --ui-text: #2c3331;        /* 主文字 */
+  --ui-text-2: #6e736e;      /* 次要文字 */
+  --ui-text-3: #9a9c96;      /* 禁用、占位 */
+
+  --ui-primary: #9a5d10;     /* 唯一的强调色（文字/焦点环，白底 6.3:1） */
+  --ui-primary-weak: rgba(154, 93, 16, 0.08);
+  --ui-primary-ring: rgba(154, 93, 16, 0.2);
+
+  --ui-ok: #1a7d6c;
+  --ui-warn: #a86813;
+  --ui-danger: #b84438;
+
+  --ui-radius-card: 8px;
+  --ui-radius-ctl: 6px;
+  --ui-space: 4px;           /* 间距基数，全部用它的倍数 */
+}
+
+/* 深色主题下同步换一套，保持对比度而不是简单反色 */
+body[data-color-scheme="dark"] {
+  --ui-bg: #16171d;
+  --ui-surface: #1e1f27;
+  --ui-line: rgba(255, 255, 255, 0.1);
+  --ui-line-strong: rgba(255, 255, 255, 0.16);
+  --ui-text: #ecedf1;
+  --ui-text-2: #a1a6b3;
+  --ui-text-3: #6f7482;
+  --ui-primary: #7d93f5;
+  --ui-primary-weak: rgba(125, 147, 245, 0.14);
+  --ui-primary-ring: rgba(125, 147, 245, 0.24);
+}
+
+
+/* 另外三套浅色背景：--ui-* 与 App.less 的 --theme-* 必须同步 */
+body[data-color-scheme="paper"] {
+  --ui-bg: #f4f1e9;
+  --ui-surface: #fbf8f2;
+  --ui-line: #ded8ca;
+  --ui-line-strong: #cfc9bb;
+  --ui-text: #22201c;
+  --ui-text-2: #6b6459;
+  --ui-text-3: #a19a8b;
+  --ui-primary: #b23a2b;
+  --ui-primary-weak: rgba(178, 58, 43, 0.08);
+  --ui-primary-ring: rgba(178, 58, 43, 0.2);
+  --ui-ok: #4a7c5a;
+  --ui-warn: #a86813;
+  --ui-danger: #b23a2b;
+}
+body[data-color-scheme="cream"] {
+  --ui-bg: #fbf6ef;
+  --ui-surface: #fffaf4;
+  --ui-line: #eee3d7;
+  --ui-line-strong: #ded1c1;
+  --ui-text: #3b3029;
+  --ui-text-2: #7d6c5e;
+  --ui-text-3: #a89789;
+  --ui-primary: #b4553f;
+  --ui-primary-weak: rgba(180, 85, 63, 0.08);
+  --ui-primary-ring: rgba(180, 85, 63, 0.2);
+  --ui-ok: #5c6b4a;
+  --ui-warn: #a86813;
+  --ui-danger: #b4553f;
+}
+body[data-color-scheme="white"] {
+  --ui-bg: #ffffff;
+  --ui-surface: #f7f8fa;
+  --ui-line: #e3e3e3;
+  --ui-line-strong: #cfcfcf;
+  --ui-text: #111111;
+  --ui-text-2: #5f6368;
+  --ui-text-3: #9aa0a6;
+  --ui-primary: #1748ff;
+  --ui-primary-weak: rgba(23, 72, 255, 0.08);
+  --ui-primary-ring: rgba(23, 72, 255, 0.2);
+  --ui-ok: #1a7d6c;
+  --ui-warn: #a86813;
+  --ui-danger: #c43b2b;
+}
+
+/* 以下五套为侧栏清单式浅色配色，均可在顶栏「配色」按钮里选择 */
+body[data-color-scheme="cloudblue"] {
+  --ui-bg: #eef4fb;
+  --ui-surface: #f6faff;
+  --ui-line: #d4e3f2;
+  --ui-line-strong: #b9d0e8;
+  --ui-text: #1a2b3d;
+  --ui-text-2: #5a7089;
+  --ui-text-3: #98aac0;
+  --ui-primary: #185fa5;
+  --ui-primary-weak: rgba(24, 95, 165, 0.08);
+  --ui-primary-ring: rgba(24, 95, 165, 0.2);
+  --ui-ok: #1d7a63;
+  --ui-warn: #a86813;
+  --ui-danger: #b84438;
+}
+body[data-color-scheme="celadon"] {
+  --ui-bg: #eef8f3;
+  --ui-surface: #f4fbf7;
+  --ui-line: #cfe8dd;
+  --ui-line-strong: #b2d8c8;
+  --ui-text: #16372d;
+  --ui-text-2: #5b7d6f;
+  --ui-text-3: #9ab9ab;
+  --ui-primary: #0f6e56;
+  --ui-primary-weak: rgba(15, 110, 86, 0.08);
+  --ui-primary-ring: rgba(15, 110, 86, 0.2);
+  --ui-ok: #1d7a63;
+  --ui-warn: #a86813;
+  --ui-danger: #b84438;
+}
+body[data-color-scheme="lotus"] {
+  --ui-bg: #f4f3fd;
+  --ui-surface: #f8f7ff;
+  --ui-line: #dedbf5;
+  --ui-line-strong: #c6c1ec;
+  --ui-text: #26215c;
+  --ui-text-2: #6a648f;
+  --ui-text-3: #a6a2c6;
+  --ui-primary: #534ab7;
+  --ui-primary-weak: rgba(83, 74, 183, 0.08);
+  --ui-primary-ring: rgba(83, 74, 183, 0.2);
+  --ui-ok: #1d7a63;
+  --ui-warn: #a86813;
+  --ui-danger: #b84438;
+}
+body[data-color-scheme="coral"] {
+  --ui-bg: #fdf5f1;
+  --ui-surface: #fff9f6;
+  --ui-line: #f0dcd2;
+  --ui-line-strong: #e4c3b5;
+  --ui-text: #4a1b0c;
+  --ui-text-2: #8c5e4c;
+  --ui-text-3: #bd9a8a;
+  --ui-primary: #993c1d;
+  --ui-primary-weak: rgba(153, 60, 29, 0.08);
+  --ui-primary-ring: rgba(153, 60, 29, 0.2);
+  --ui-ok: #1d7a63;
+  --ui-warn: #a86813;
+  --ui-danger: #b84438;
+}
+body[data-color-scheme="graphite"] {
+  --ui-bg: #f6f5f1;
+  --ui-surface: #faf9f6;
+  --ui-line: #dedcd5;
+  --ui-line-strong: #c2bfb6;
+  --ui-text: #2c2c2a;
+  --ui-text-2: #6b6a66;
+  --ui-text-3: #a3a19a;
+  --ui-primary: #5f5e5a;
+  --ui-primary-weak: rgba(95, 94, 90, 0.08);
+  --ui-primary-ring: rgba(95, 94, 90, 0.2);
+  --ui-ok: #1d7a63;
+  --ui-warn: #a86813;
+  --ui-danger: #b84438;
+}
+
+/* ---------- 2. 数字等宽 ---------- */
+/* 分片大小、并发数、源数量、耗时、码率这些数字对齐后，整页整齐度提升最明显 */
+input[type="number"],
+table,
+.ant-table,
+.ant-statistic-content,
+.ant-descriptions-item-content,
+.ant-form-item-explain,
+[class*="count"],
+[class*="num"],
+[class*="ms"],
+[class*="speed"],
+[class*="size"] {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* ---------- 3. 表单控件统一圆角与聚焦光环 ---------- */
+/* 用元素选择器与属性选择器，绕开 CSS Modules 的类名哈希 */
+input[type="text"],
+input[type="number"],
+input[type="password"],
+input[type="search"],
+textarea,
+select {
+  border-radius: var(--ui-radius-ctl);
+  transition: border-color .15s, box-shadow .15s;
+}
+
+input[type="text"]:focus,
+input[type="number"]:focus,
+input[type="password"]:focus,
+input[type="search"]:focus,
+textarea:focus,
+select:focus {
+  outline: 0;
+  border-color: var(--ui-primary);
+  box-shadow: 0 0 0 3px var(--ui-primary-ring);
+}
+
+/* 数字输入框的上下箭头在暗色下几乎看不见，统一收窄并调色 */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  opacity: .45;
+  height: 18px;
+}
+
+/* 占位文字统一降一档亮度，避免和真实值混淆 */
+input::placeholder,
+textarea::placeholder {
+  color: var(--ui-text-3);
+  opacity: 1;
+}
+
+/* ---------- 4. 滚动条 ---------- */
+/* 细圆条，不抢视线；只调宽度和颜色，不隐藏 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-line-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+  background-color: var(--ui-line-strong);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--ui-text-3);
+}
+
+/* ---------- 5. 卡片只用描边分层，不加阴影 ---------- */
+/* 阴影一多页面就发灰；描边足够区分层级，也更接近工具的克制感 */
+[class*="card"],
+[class*="panel"] {
+  border-radius: var(--ui-radius-card);
+}
+
+/* ---------- 6. 表格：斑马纹去掉，改用细横线 ---------- */
+.ant-table-tbody > tr > td {
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.ant-table-tbody > tr:hover > td {
+  background: var(--ui-primary-weak) !important;
+}
+
+/* ---------- 7. 按钮与标签的字重统一 ---------- */
+button,
+.ant-btn {
+  font-weight: 500;
+}
+
+.ant-tag {
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+/* ---------- 8. 代码/等宽场景 ---------- */
+code,
+pre,
+kbd {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: .92em;
+}
+
+/* ---------- 9. 键盘焦点：全站统一可见 ---------- */
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible,
+.ant-btn:focus-visible,
+.bottom-nav-item:focus-visible {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: 2px;
+}
+
+/* ---------- 10. 减少动态：只压时长，不清状态 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

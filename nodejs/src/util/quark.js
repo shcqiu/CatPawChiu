@@ -1,0 +1,500 @@
+//jiami-mark
+import req from './req.js';
+import chunkStream  from './chunk.js';
+import CryptoJS from 'crypto-js';
+import { findBestLCS, delay} from './misc.js';
+import {videosHandle} from "./utils.js";
+import {isQuarkLink} from "./linkDetect.js";
+import {getCache, setCache} from "../website/quark.js";
+import {panPlayMode, chunkOption, playLabel, playModeForFlag} from './play-mode.js';
+import {TIMEOUT_NORMAL} from './timeouts.js';
+
+export function getShareData(url) {
+    let regex = /https:\/\/pan\.quark\.cn\/s\/([^\\|#/]+)/;
+    let matches = regex.exec(url);
+    if (matches) {
+        return {
+            shareId: matches[1],
+            folderId: '0',
+        };
+    }
+    return null;
+}
+
+const pr = 'pr=ucpro&fr=pc';
+
+export const baseHeader = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch',
+    Referer: 'https://pan.quark.cn',
+};
+
+let localDb = null;
+let localServer = null;
+let ckey = null;
+
+const apiUrl = 'https://drive.quark.cn/1/clouddrive/';
+export let cookie = '';
+
+const shareTokenCache = {};
+const saveDirName = 'CatVodOpen';
+let saveDirId = null;
+
+export async function initQuark(inReq) {
+    localDb = inReq.server.db;
+    localServer = inReq.server;
+    cookie = await getCache(inReq.server);
+}
+
+async function api(url, data, headers, method, retry) {
+    headers = headers || {};
+    Object.assign(headers, baseHeader);
+    Object.assign(headers, {
+        Cookie: cookie || '',
+    });
+    method = method || 'post';
+    // apiUrl 已带结尾 /，再补 / 会变成 clouddrive//share/...，夸克直接 404
+    const endpoint = `${apiUrl.replace(/\/+$/, '')}/${String(url).replace(/^\/+/, '')}`;
+    const resp =
+        method == 'get'
+            ? await req
+                  .get(endpoint, {
+                      headers: headers,
+                      proxy: false,
+                  })
+                  .catch((err) => {
+                      console.error(err);
+                      if (err?.response?.status === 401) {
+                          messageToDart({
+                              action: 'toast',
+                              opt: {
+                                  message: '夸克token已过期，请前往【配置】站源进行配置',
+                                  duration: 5
+                              }
+                          })
+                      }
+                      return err.response || { status: 500, data: {} };
+                  })
+            : await req
+                  .post(endpoint, data, {
+                      headers: headers,
+                      proxy: false,
+                  })
+                  .catch((err) => {
+                      console.error(err);
+                      if (err?.response?.status === 401) {
+                          messageToDart({
+                              action: 'toast',
+                              opt: {
+                                  message: '夸克token已过期，请前往【配置】站源进行配置',
+                                  duration: 5
+                              }
+                          })
+                      }
+                      return err.response || { status: 500, data: {} };
+                  });
+    const leftRetry = retry || 3;
+    if (resp.headers['set-cookie']) {
+        const puus = resp.headers['set-cookie'].join(';;;').match(/__puus=([^;]+)/);
+        if (puus) {
+            const old = (cookie.match(/__puus=([^;]+)/) || [])[1] || '';
+            if (old !== puus[1]) {
+                cookie = /__puus=/.test(cookie)
+                    ? cookie.replace(/__puus=[^;]+/, `__puus=${puus[1]}`)
+                    : `${cookie.replace(/;\s*$/, '')}; __puus=${puus[1]}`;
+                if (localServer) await setCache(localServer, cookie);
+                else if (ckey) await localDb.push(`/quark/${ckey}`, cookie);
+            }
+        }
+    }
+    if (resp.status === 429 && leftRetry > 0) {
+        await delay(1000);
+        return await api(url, data, headers, method, leftRetry - 1);
+    }
+    return resp.data || {};
+}
+
+async function clearSaveDir() {
+    const listData = await api(`file/sort?${pr}&pdir_fid=${saveDirId}&_page=1&_size=200&_sort=file_type:asc,updated_at:desc`, {}, {}, 'get');
+    if (listData.data && listData.data.list && listData.data.list.length > 0) {
+        const del = await api(`file/delete?${pr}`, {
+            action_type: 2,
+            filelist: listData.data.list.map((v) => v.fid),
+            exclude_fids: [],
+        });
+        console.log(del);
+    }
+}
+
+async function createSaveDir(clean) {
+    if (saveDirId) {
+        // 删除所有子文件
+        if (clean) await clearSaveDir();
+        return;
+    }
+    const listData = await api(`file/sort?${pr}&pdir_fid=0&_page=1&_size=200&_sort=file_type:asc,updated_at:desc`, {}, {}, 'get');
+    if (listData.data && listData.data.list)
+        for (const item of listData.data.list) {
+            if (item.file_name === saveDirName) {
+                saveDirId = item.fid;
+                if (clean) await clearSaveDir();
+                break;
+            }
+        }
+    if (!saveDirId) {
+        const create = await api(`file?${pr}`, {
+            pdir_fid: '0',
+            file_name: saveDirName,
+            dir_path: '',
+            dir_init_lock: false,
+        });
+        console.log(create);
+        if (create.data && create.data.fid) {
+            saveDirId = create.data.fid;
+        }
+    }
+}
+
+async function getShareToken(shareData) {
+    if (!shareTokenCache[shareData.shareId]) {
+        delete shareTokenCache[shareData.shareId];
+        const shareToken = await api(`share/sharepage/token?${pr}`, {
+            pwd_id: shareData.shareId,
+            passcode: shareData.sharePwd || '',
+        });
+        if (shareToken.data && shareToken.data.stoken) {
+            shareTokenCache[shareData.shareId] = shareToken.data;
+        }
+    }
+}
+
+const subtitleExts = ['.srt', '.ass', '.scc', '.stl', '.ttml'];
+
+export async function getFilesByShareUrl(shareInfo) {
+    const shareData = typeof shareInfo === 'string' ? getShareData(shareInfo) : shareInfo;
+    if (!shareData) return [];
+    await getShareToken(shareData);
+    if (!shareTokenCache[shareData.shareId]) return [];
+    const videos = [];
+    const subtitles = [];
+    const listFile = async function (shareId, folderId, page) {
+        const prePage = 100;
+        page = page || 1;
+        const listData = await api(`share/sharepage/detail?${pr}&pwd_id=${shareId}&stoken=${encodeURIComponent(shareTokenCache[shareId].stoken)}&pdir_fid=${folderId}&force=0&_page=${page}&_size=${prePage}&_sort=file_type:asc,file_name:asc`, {}, {}, 'get');
+        if (!listData.data) return [];
+        const items = listData.data.list;
+        if (!items) return [];
+        const subDir = [];
+
+        for (const item of items) {
+            if (item.dir === true) {
+                subDir.push(item);
+            } else if (item.file === true && item.obj_category === 'video') {
+                if (item.size < 1024 * 1024 * 5) continue;
+                item.stoken = shareTokenCache[shareData.shareId].stoken;
+                videos.push(item);
+            } else if (item.type === 'file' && subtitleExts.some((x) => item.file_name.endsWith(x))) {
+                subtitles.push(item);
+            }
+        }
+
+        if (page < Math.ceil(listData.metadata._total / prePage)) {
+            const nextItems = await listFile(shareId, folderId, page + 1);
+            for (const item of nextItems) {
+                items.push(item);
+            }
+        }
+
+        for (const dir of subDir) {
+            const subItems = await listFile(shareId, dir.fid);
+            for (const item of subItems) {
+                items.push(item);
+            }
+        }
+
+        return items;
+    };
+    await listFile(shareData.shareId, shareData.folderId);
+    if (subtitles.length > 0) {
+        videos.forEach((item) => {
+            var matchSubtitle = findBestLCS(item, subtitles);
+            if (matchSubtitle.bestMatch) {
+                item.subtitle = matchSubtitle.bestMatch.target;
+            }
+        });
+    }
+
+    return videos;
+}
+
+const saveFileIdCaches = {};
+const quarkDirectCache = {};
+
+/**
+ * 夸克提速：先用社交接口换 dl_token，再直接取分享文件 download_url，
+ * 免去「转存到自己网盘 + 轮询任务」的一整轮等待（上游源同款）。
+ */
+async function getShareDownloadFast(shareId, stoken, fileId, fileToken) {
+    if (!shareId || !fileId) return null;
+    const cached = quarkDirectCache[fileId];
+    if (cached && cached.expireAt > Date.now() + 60000) return cached.data;
+    try {
+        const now = String(Date.now());
+        const headers = {
+            ...baseHeader,
+            Cookie: cookie || '',
+            Accept: 'application/json, text/plain, */*',
+            'Content-Type': 'application/json',
+        };
+        const opt = {headers, proxy: false, timeout: TIMEOUT_NORMAL, validateStatus: () => true};
+        const tk = await req.post(
+            'https://drive-social-api.quark.cn/1/clouddrive/chat/conv/file/acquire_dl_token?pr=ucpro&fr=pc',
+            {conversation_id: `300000${now}`, conversation_type: 3, msg_id: `${now}000`},
+            opt,
+        );
+        const dlToken = tk.data?.data?.token;
+        if (!dlToken) return null;
+        const resp = await req.post(
+            'https://drive-pc.quark.cn/1/clouddrive/file/download?pr=ucpro&fr=pc',
+            {
+                fids: [fileId],
+                fids_token: [fileToken || ''],
+                pwd_id: shareId,
+                stoken: stoken || '',
+                speedup_session: '',
+                token: dlToken,
+            },
+            opt,
+        );
+        const item = resp.data?.data?.[0];
+        if (item?.download_url) {
+            // 直链缓存 10 分钟：既省重复换 token，又不会拿到过期地址
+            quarkDirectCache[fileId] = {data: item, expireAt: Date.now() + 10 * 60 * 1000};
+            return item;
+        }
+    } catch (e) {
+        console.warn('[quark] fast download failed:', e?.message);
+    }
+    return null;
+}
+
+async function save(shareId, stoken, fileId, fileToken, clean) {
+    await createSaveDir(clean);
+    if (clean) {
+        const saves = Object.keys(saveFileIdCaches);
+        for (const save of saves) {
+            delete saveFileIdCaches[save];
+        }
+    }
+    if (!saveDirId) return null;
+    if (!stoken) {
+        await getShareToken({
+            shareId: shareId,
+        });
+        if (!shareTokenCache[shareId]) return null;
+    }
+    const saveResult = await api(`share/sharepage/save?${pr}`, {
+        fid_list: [fileId],
+        fid_token_list: [fileToken],
+        to_pdir_fid: saveDirId,
+        pwd_id: shareId,
+        stoken: stoken || shareTokenCache[shareId].stoken,
+        pdir_fid: '0',
+        scene: 'link',
+    });
+    if (saveResult.data && saveResult.data.task_id) {
+        let retry = 0;
+        // wait task finish
+        while (true) {
+            const taskResult = await api(`task?${pr}&task_id=${saveResult.data.task_id}&retry_index=${retry}`, {}, {}, 'get');
+            if (taskResult.data && taskResult.data.save_as && taskResult.data.save_as.save_as_top_fids && taskResult.data.save_as.save_as_top_fids.length > 0) {
+                return taskResult.data.save_as.save_as_top_fids[0];
+            }
+            retry++;
+            if (retry > 5) break;
+            await delay(1000);
+        }
+    }
+    return false;
+}
+
+export async function getLiveTranscoding(shareId, stoken, fileId, fileToken) {
+    if (!saveFileIdCaches[fileId]) {
+        // 不清空目录：并发选集会删掉上一集刚转存的文件
+        const saveFileId = await save(shareId, stoken, fileId, fileToken, false);
+        if (!saveFileId) return null;
+        saveFileIdCaches[fileId] = saveFileId;
+    }
+    // 转存任务返回 fid 后文件可能尚未落盘，重试几次再判失败
+    for (let i = 0; i < 4; i++) {
+        const transcoding = await api(`file/v2/play?${pr}`, {
+            fid: saveFileIdCaches[fileId],
+            resolutions: 'normal,low,high,super,2k,4k',
+            supports: 'fmp4',
+        });
+        if (transcoding.data && transcoding.data.video_list) {
+            return transcoding.data.video_list;
+        }
+        await delay(1000);
+    }
+    return null;
+}
+
+export async function getDownload(shareId, stoken, fileId, fileToken, clean) {
+    // 优先免转存直链，失败再走转存流程
+    const fast = await getShareDownloadFast(shareId, stoken, fileId, fileToken);
+    if (fast?.download_url) return fast;
+    if (!saveFileIdCaches[fileId]) {
+        const saveFileId = await save(shareId, stoken, fileId, fileToken, clean);
+        if (!saveFileId) return null;
+        saveFileIdCaches[fileId] = saveFileId;
+    }
+    const down = await api(`file/download?${pr}`, {
+        fids: [saveFileIdCaches[fileId]],
+    });
+    if (down.data) {
+        return down.data[0];
+    }
+    return null;
+}
+
+export async function detail(shareUrl) {
+    if (isQuarkLink('https://pan.quark.cn')) {
+        const shareData = getShareData(shareUrl);
+        if (shareData) {
+            let videos = await getFilesByShareUrl(shareData);
+            videos = videos.map(v => {
+                const ids = [shareData.shareId, v.stoken, v.fid, v.share_fid_token, v.subtitle ? v.subtitle.fid : '', v.subtitle ? v.subtitle.share_fid_token : ''];
+                return {
+                    vod_id: ids.join('*'),
+                    vod_name: v.file_name,
+                    vod_size: v.size,
+                }
+            })
+            return videosHandle(getPanName('quark'), videos)
+        } else {
+            return {}
+        }
+    }
+}
+
+const quarkTranscodingCache = {};
+const quarkDownloadingCache = {};
+
+export async function proxy(inReq, outResp) {
+    await initQuark(inReq)
+    const site = inReq.params.site;
+    const what = inReq.params.what;
+    const shareId = inReq.params.shareId;
+    const fileId = inReq.params.fileId;
+    if (site == 'quark') {
+        let downUrl = '';
+        const ids = fileId.split('*');
+        const flag = inReq.params.flag;
+        if (what == 'trans') {
+            if (!quarkTranscodingCache[ids[1]]) {
+                quarkTranscodingCache[ids[1]] = ((await getLiveTranscoding(shareId, decodeURIComponent(ids[0]), ids[1], ids[2])) || []).filter((t) => t.accessable);
+            }
+            downUrl = (quarkTranscodingCache[ids[1]].filter((t) => String(t.resolution).toLowerCase() == String(flag).toLowerCase())[0] || {}).video_info?.url;
+            if (!downUrl) {
+                outResp.code(502).send('夸克转码地址为空，请重新选集播放');
+                return;
+            }
+            outResp.redirect(downUrl);
+            return;
+        } else {
+            if (!quarkDownloadingCache[ids[1]]) {
+                const down = await getDownload(shareId, decodeURIComponent(ids[0]), ids[1], ids[2], flag == 'down');
+                if (down) quarkDownloadingCache[ids[1]] = down;
+            }
+            downUrl = quarkDownloadingCache[ids[1]]?.download_url || '';
+            if (!downUrl) {
+                outResp.code(502).send('夸克取链失败，请重新打开分享或稍后重试');
+                return;
+            }
+            if (flag == 'redirect') {
+                outResp.redirect(downUrl);
+                return;
+            }
+        }
+        return await chunkStream(
+            inReq,
+            outResp,
+            downUrl,
+            ids[1],
+            Object.assign(
+                {
+                    Cookie: cookie,
+                },
+                baseHeader,
+            ),
+            chunkOption('quark'),
+        );
+    }
+}
+
+export async function play(inReq, outResp) {
+    await initQuark(inReq)
+    const flag = inReq.body.flag;
+    const id = inReq.body.id;
+    const ids = id.split('*');
+    const panName = globalThis.getPanName?.('quark') || '';
+    if (!panName || String(flag || '').startsWith(panName)) {
+        // 线路名带「原画 / 极速」时强制选模式，不再只看全局网盘开关
+        const mode = playModeForFlag(flag, 'quark');
+        const proxyUrl = inReq.server.address().url + inReq.server.prefix + '/proxy/quark';
+        const urls = [];
+        const labels = {'4k': '4K', '2k': '2K', super: '蓝光', high: '高清', low: '标清', normal: '流畅'};
+        const result = {
+            parse: 0,
+            url: urls,
+            header: Object.assign(
+                {
+                    Cookie: cookie,
+                },
+                baseHeader,
+            ),
+        };
+        // 直链尝试抽出来：用户实测「极速」直链可播，而「原画」走官方转码会 loading failed。
+        // 现在原画/极速/无限都优先直链，只是线路显示名按牛二式保留；直链失败再回退官方转码。
+        const flagText = String(flag || '');
+        const directLabel = /极速/.test(flagText)
+            ? '极速'
+            : (/无限/.test(flagText) ? '无限' : '原画');
+        const tryDirect = async (label = directLabel) => {
+            try {
+                const direct = await getShareDownloadFast(ids[0], ids[1], ids[2], ids[3]);
+                if (direct?.download_url) {
+                    urls.push(label);
+                    urls.push(`${proxyUrl}/src/down/${ids[0]}/${encodeURIComponent(ids[1])}*${ids[2]}*${ids[3]}/.bin`);
+                    return true;
+                }
+            } catch (e) {
+                console.warn(`[quark] ${label}直链获取失败，回退转码:`, e?.message || e);
+            }
+            return false;
+        };
+        // 原画/极速/无限都优先直链：原来只有无限/极速走这里，原画强行走转码导致不能播放。
+        if (mode.infinite || /原画/.test(flagText)) await tryDirect(directLabel);
+
+        // 直链没拿到：走转存 + 官方转码兜底
+        if (!urls.length) {
+            const transcoding = ((await getLiveTranscoding(ids[0], ids[1], ids[2], ids[3])) || []).filter((t) => t.accessable);
+            quarkTranscodingCache[ids[2]] = transcoding;
+            transcoding.forEach((t) => {
+                urls.push(labels[String(t.resolution).toLowerCase()] || '转码');
+                urls.push(`${proxyUrl}/trans/${t.resolution.toLowerCase()}/${ids[0]}/${encodeURIComponent(ids[1])}*${ids[2]}*${ids[3]}/.mp4`);
+            });
+        }
+        // 极端情况下直链第一次失败但官方转码也为空，再补一次兜底，避免整条线路返回空地址
+        if (!urls.length) await tryDirect(directLabel);
+        if (ids[4]) {
+            result.extra = {
+                subt: `${proxyUrl}/src/subt/${ids[0]}/${encodeURIComponent(ids[1])}*${ids[4]}*${ids[5]}/.bin`,
+            };
+        }
+        if (!urls.length) {
+            return {parse: 0, url: [], error: '夸克未返回有效播放地址，请确认分享仍有效'};
+        }
+        return result;
+    }
+}
