@@ -8,6 +8,17 @@
  */
 import {ADAPTERS, PAN_ORDER, categoryName} from '../../util/drive/index.js';
 import {isVideo, fmtSize} from '../../util/drive/common.js';
+import {
+    registerEntry,
+    entryKey,
+    isHlsUrl,
+    handlePlaylist,
+    handleResource,
+    handleStream,
+} from '../../util/drive/playproxy.js';
+
+/** 直链走 chunkStream 分段并发代理的网盘（其余保持直连，避免不支持 Range 的线路被代理拖慢） */
+const STREAM_PANS = new Set(['baidu', 'quark', 'uc', 'guangyapan', 'xunlei']);
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const unb64 = (s) => {
@@ -151,11 +162,41 @@ export default {
                 return res.send({parse: 0, url: []});
             }
             try {
-                const {url, headers} = await ADAPTERS[parsed.pan].link(req.server, {
+                const item = {
                     id: parsed.fid,
                     name: parsed.name,
                     pickcode: parsed.extra,
-                });
+                };
+                const {url, headers} = await ADAPTERS[parsed.pan].link(req.server, item);
+                if (!url) return res.send({parse: 0, url: [], error: '直链为空'});
+
+                // 重新取链函数：m3u8 的 auth_key / 直链过期时由代理层自动换一次
+                const refresh = async () => {
+                    const r = await ADAPTERS[parsed.pan].link(req.server, item);
+                    return {url: r.url, headers: r.headers || {}};
+                };
+                const proxyBase = `${req.server.address().url}${req.server.prefix || ''}/proxy`;
+
+                // 夸克/UC 等官方转码 m3u8：走本地 HLS 代理（并发预取分片 + 缓存）
+                if (isHlsUrl(url)) {
+                    const entry = registerEntry({pan: parsed.pan, url, headers, refresh, key: entryKey(parsed.pan, parsed.fid)});
+                    return res.send({
+                        parse: 0,
+                        url: ['原画', `${proxyBase}/${entry.token}/index.m3u8`],
+                        header: {},
+                    });
+                }
+
+                // 百度等直链：走本地分段并发代理（chunkStream），避免单连接被限速
+                if (STREAM_PANS.has(parsed.pan)) {
+                    const entry = registerEntry({pan: parsed.pan, url, headers, refresh, key: entryKey(parsed.pan, parsed.fid)});
+                    return res.send({
+                        parse: 0,
+                        url: ['原画', `${proxyBase}/${entry.token}/stream`],
+                        header: {},
+                    });
+                }
+
                 return res.send({
                     parse: 0,
                     url: ['原画', url],
@@ -166,6 +207,11 @@ export default {
                 return res.send({parse: 0, url: [], error: e.message});
             }
         });
+
+        // 本地播放代理：HLS 播放列表 / 分片 / 直链分段流
+        fastify.get('/proxy/:token/index.m3u8', handlePlaylist);
+        fastify.get('/proxy/:token/r/:idx', handleResource);
+        fastify.get('/proxy/:token/stream', handleStream);
 
         fastify.post('/search', async (req, res) => {
             return res.send({page: 1, pagecount: 1, list: []});

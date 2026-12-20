@@ -10,23 +10,55 @@
  *     refresh_token，旧的立刻作废（invalid_grant: has been refresh）。所以必须
  *     拿到新的立刻写回 DB，否则下次一定登录失败。早期版本只在 access_token
  *     有效期内复用、过期才刷新，且刷新后没落盘 refresh_token，登录态一天就废。
- *  2. captcha_sign 不能用真实时间戳现算，服务端会判 invalid captcha_sign；
- *     必须用 pan.xunlei.com web 端那组固定签名。
+ *  2. captcha_sign 不能写死：web 端会随版本/时间变化，服务端会判 invalid captcha_sign。
+ *     现在按 web 端算法（clientId + version + host + deviceId + timestamp 做 15 轮加盐 md5）
+ *     每次请求现算。
  */
+import crypto from 'crypto';
 import {client, item, brief} from './common.js';
 import {TIMEOUT_LONG, TIMEOUT_NORMAL} from '../timeouts.js';
 
 const PAN_API = 'https://api-pan.xunlei.com';
 const USER_API = 'https://xluser-ssl.xunlei.com';
+// 登录/刷新 token 用 App 客户端；drive 接口与验证码签名用 pan.xunlei.com web 端
 const CLIENT_ID = 'Xp6vsxz_7IYVw2BB';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const LANG = 'zh,en-GB;q=0.9,en-US;q=0.8,en;q=0.7,zh-CN;q=0.6';
 
-/** pan.xunlei.com web 端的固定签名（现算会被判 invalid captcha_sign） */
+/**
+ * pan.xunlei.com web 端验证码签名参数（2026-12 实测）
+ * captcha_sign = algVersion + "." + sign(clientId + version + host + deviceId + timestamp)
+ * sign 是对输入连续 15 轮 md5(前值 + 盐)，盐链来自 web 端公钥签名函数（经动态验证）。
+ */
+const WEB_CLIENT_ID = 'Xqp0kJBXWhwaTpB6';
+const WEB_VERSION = '1.93.53';
 const WEB_PACKAGE = 'pan.xunlei.com';
-const WEB_VERSION = '1.92.9';
-const WEB_SIGN = '1.98cda33124387df2c03dea12799af2af';
-const WEB_TS = '1757397551603';
+const ALG_VERSION = '1';
+const SIGN_SALTS = [
+    'yTP3WC',
+    '5GS1SSNCRObOc7',
+    'atqEtdbML',
+    '4bZLdTk4gM/3EfnvrvEoI4X7Wc1kB9',
+    '3+14s9a',
+    'w/UlY/dGNHm9rGQyXV1Co7',
+    'PO7YhjkWCuNQvUz',
+    'HMUQU//0/H9',
+    'lMZdYAwM7XV4LWKHh/CQutSM6i',
+    'UdCArKGY2405k+2V6ZRKx',
+    '8btgR',
+    'jm5q/Q3hR3XTMPxB2oGTVhWBs',
+    '0l+U5Z',
+    'mEnUV9xgNE84QuEJ1OX+eljUDIX',
+    'YUivl+m5coDiNXOrboAAcTYH5',
+];
+
+const md5 = (s) => crypto.createHash('md5').update(String(s)).digest('hex');
+
+function captchaSign(deviceId, timestamp) {
+    let v = `${WEB_CLIENT_ID}${WEB_VERSION}${WEB_PACKAGE}${deviceId}${timestamp}`;
+    for (const salt of SIGN_SALTS) v = md5(v + salt);
+    return `${ALG_VERSION}.${v}`;
+}
 
 const state = async (server) => await server.db.getObjectDefault('/xunlei', {});
 
@@ -77,13 +109,15 @@ async function accessToken(server, force = false) {
     return next.accessToken;
 }
 
-/** 用 web 端固定签名换 captcha_token */
+/** 用 web 端现算签名换 captcha_token */
 async function captchaToken(server, action) {
     const s = await state(server);
     const deviceId = s?.deviceId || '';
     if (!deviceId) return '';
+    const timestamp = String(Date.now());
+    const sign = captchaSign(deviceId, timestamp);
     const r = await client.post(`${USER_API}/v1/shield/captcha/init`, {
-        client_id: CLIENT_ID,
+        client_id: WEB_CLIENT_ID,
         action,
         device_id: deviceId,
         captcha_token: '',
@@ -93,21 +127,30 @@ async function captchaToken(server, action) {
             email: '',
             package_name: WEB_PACKAGE,
             client_version: WEB_VERSION,
-            captcha_sign: WEB_SIGN,
-            timestamp: WEB_TS,
+            captcha_sign: sign,
+            timestamp,
             user_id: String(s?.userId || ''),
         },
     }, {
-        headers: {'User-Agent': UA, 'Content-Type': 'application/json', 'accept-language': LANG},
+        headers: {
+            'User-Agent': UA,
+            'Content-Type': 'application/json',
+            'accept-language': LANG,
+            'x-device-id': deviceId,
+            'x-client-id': WEB_CLIENT_ID,
+        },
         timeout: TIMEOUT_NORMAL,
     });
+    if (!r.data?.captcha_token) {
+        console.warn('[xunlei] captcha/init 未返回 token:', brief(r.data, 160));
+    }
     return r.data?.captcha_token || '';
 }
 
 /** 先拿一次 USER_SECURITY_TOKEN，后续 drive 接口才不报 captcha_invalid */
 async function securityToken(server, token) {
     try {
-        const cap = await captchaToken(server, 'get:/drive/v1/privilege/USER_SECURITY_TOKEN');
+        const cap = await captchaToken(server, 'GET:drive/v1/privilege/USER_SECURITY_TOKEN');
         const s = await state(server);
         await client.get(`${PAN_API}/drive/v1/privilege/USER_SECURITY_TOKEN`, {
             headers: {
@@ -116,7 +159,7 @@ async function securityToken(server, token) {
                 authorization: `Bearer ${token}`,
                 'content-type': 'application/json',
                 'x-captcha-token': cap,
-                'x-client-id': CLIENT_ID,
+                'x-client-id': WEB_CLIENT_ID,
                 'x-device-id': s?.deviceId || '',
             },
             timeout: TIMEOUT_NORMAL,
@@ -151,7 +194,7 @@ async function panGet(server, path, params, action, {retry = true} = {}) {
             'accept-language': LANG,
             Authorization: `Bearer ${token}`,
             'x-device-id': s?.deviceId || '',
-            'x-client-id': CLIENT_ID,
+            'x-client-id': WEB_CLIENT_ID,
             ...(cap ? {'x-captcha-token': cap} : {}),
         },
         params,
@@ -226,9 +269,12 @@ export default {
             thumbnail_size: 'SIZE_LARGE',
         }, 'GET:drive/v1/files');
         const d = r.data || {};
-        const url = d.web_content_link
-            || d.medias?.find(m => m?.link?.url)?.link?.url
-            || '';
+        // 注意：web_content_link 在网页/第三方播放器请求时返回 403（x-xos-err-desc:15），
+        // medias[].link.url 才是可直接 Range 播放的地址（实测 206）。
+        const mediaUrl = (Array.isArray(d.medias) ? d.medias : [])
+            .map(m => m?.link?.url)
+            .find(u => typeof u === 'string' && /^https?:\/\//i.test(u));
+        const url = mediaUrl || d.web_content_link || '';
         if (!url) throw new Error(`迅雷云盘直链获取失败：${brief(d, 150)}`);
         return {url, headers: {'User-Agent': UA, Referer: 'https://pan.xunlei.com/'}};
     },
