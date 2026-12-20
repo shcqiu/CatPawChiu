@@ -123,7 +123,13 @@ function buildFilters() {
     // 热门榜（hits_*）走的是 /hits/{dir}/day 固定榜单，不支持筛选，不下发 filters
     return { mv: mk(GENRE_MV, true), tv: mk(GENRE_MV, false), ac: mk(GENRE_AC, false) };
 }
-const FILTERS = buildFilters();
+// 2026-12-20：客户端截图里这 7 行筛选（画质/状态/资源/IMDB/评分/评分人数/时间）实际很少用且占满筛选面板，去掉。
+// 排序保留；类型/年代/地区/语言仍在，筛选请求参数也兼容旧值。
+const HIDDEN_FILTER_KEYS = new Set(['quality', 'status', 'res', 'imdb', 'rrange', 'srange', 'trange', 'timetype']);
+
+const FILTERS = Object.fromEntries(
+    Object.entries(buildFilters()).map(([typeId, list]) => [typeId, list.filter((f) => !HIDDEN_FILTER_KEYS.has(f.key))]),
+);
 
 /** 客户端 filters → /res 查询串（值沿用站点参数名，多个用 _ 连接） */
 function filterQuery(filters) {

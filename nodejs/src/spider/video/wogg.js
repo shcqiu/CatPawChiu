@@ -46,9 +46,44 @@ async function init(inReq, _outResp) {
 let homeCache = {at: 0, classes: null};
 const HOME_TTL = 30 * 60 * 1000;
 
+/**
+ * 筛选（对齐牛二猫源玩偶的实现）：
+ * 客户端读 home 返回的 filters[type_id]，而不是 category 里的老式 filter 字段。
+ * 旧实现只在 category 里下发 filter，客户端筛选面板拿不到 → 点了没反应。
+ * 这里改成 home 下发语义化 key（class/area/year/letter/sort）的 filters。
+ *
+ * 站点 vodshow URL 12 段，筛选值位置（2026-12-20 实测）：
+ *   0=tid 1=area 2=by(sort) 3=class 4=- 5=letter 6/7=- 8=page 9/10=- 11=year
+ */
+const F = (name, key, values) => ({name, key, value: [{n: '全部', v: ''}, ...values.map((v) => ({n: v, v}))]});
+const AREA_ALL = ['中国大陆','中国香港','中国台湾','美国','西班牙','法国','英国','日本','韩国','泰国','德国','印度','意大利','加拿大','其他'];
+const AREA_AC = ['中国大陆','日本','美国','英国','西班牙','法国','其他'];
+const AREA_VAR = ['中国大陆','中国台湾','美国','法国','英国','日本','韩国'];
+const YEAR_ALL = ['2026','2025','2024','2023','2022','2021','2020','2019','2018','2017','2016','2015','2014','2013','2012','2011','2010'];
+const YEAR_SHORT = ['2026','2025','2024','2023','2022','2021'];
+const LETTERS = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '0-9'];
+const SORT = () => ({name: '排序', key: 'sort', value: [
+    {n: '全部', v: ''}, {n: '时间', v: 'time'}, {n: '人气', v: 'hits'}, {n: '评分', v: 'score'},
+]});
+const CLASS_MV = ['喜剧','爱情','恐怖','动作','科幻','剧情','战争','警匪','犯罪','古装','奇幻','武侠','冒险','枪战','悬疑','惊悚','经典','青春','文艺','微电影','历史'];
+const CLASS_AC = ['情感','科幻','热血','推理','搞笑','冒险','萝莉','校园','动作','机战','运动','战争','少年','少女','社会','原创','亲子','益智','励志','其他'];
+const CLASS_DJ = ['男频','女频','都市','甜宠','年代','穿越','古装','亲情','奇幻','萌宝','重生','冒险','逆袭','虐恋','鉴宝','复仇','修仙'];
+
+// 每个分类的筛选组。按站点真实词表硬编码，避免每次进分类都抓页面。
+const FILTERS = {
+    1:  [F('剧情', 'class', CLASS_MV), F('地区', 'area', AREA_ALL), F('年份', 'year', YEAR_ALL), F('字母', 'letter', LETTERS), SORT()],
+    2:  [F('剧情', 'class', CLASS_MV), F('地区', 'area', AREA_ALL), F('年份', 'year', YEAR_ALL), F('字母', 'letter', LETTERS), SORT()],
+    3:  [F('剧情', 'class', CLASS_AC), F('地区', 'area', AREA_AC), F('年份', 'year', YEAR_ALL), F('字母', 'letter', LETTERS), SORT()],
+    4:  [F('地区', 'area', AREA_VAR), F('年份', 'year', YEAR_ALL), F('字母', 'letter', LETTERS), SORT()],
+    5:  [F('字母', 'letter', LETTERS), SORT()],
+    6:  [F('剧情', 'class', CLASS_DJ), F('年份', 'year', YEAR_SHORT), F('字母', 'letter', LETTERS), SORT()],
+    44: [F('剧情', 'class', CLASS_MV.filter((x) => x !== '喜剧')), F('地区', 'area', AREA_ALL), F('年份', 'year', YEAR_ALL), F('字母', 'letter', LETTERS), SORT()],
+    46: [F('年份', 'year', YEAR_ALL), F('字母', 'letter', LETTERS), SORT()],
+};
+
 async function home(_inReq, _outResp) {
     if (homeCache.classes && Date.now() - homeCache.at < HOME_TTL) {
-        return {class: homeCache.classes};
+        return {class: homeCache.classes, filters: homeCache.filters || {}};
     }
     const url = await getUrl(_inReq.server)
     // 测速阶段刚抓过同一个页面，优先复用，省掉一次 4~5s 的重复等待
@@ -66,8 +101,11 @@ async function home(_inReq, _outResp) {
         seen.add(id);
         classes.push({type_id: id, type_name: name});
     });
-    if (classes.length) homeCache = {at: Date.now(), classes};
-    return {class: classes};
+    // 按 type_id 下发筛选：客户端读 home.filters[id]，拿不到就显示不出筛选面板
+    const filters = {};
+    for (const c of classes) filters[c.type_id] = FILTERS[c.type_id] || FILTERS[1];
+    if (classes.length) homeCache = {at: Date.now(), classes, filters};
+    return {class: classes, filters};
 }
 
 function fixImgUrl(imgUrl) {
@@ -123,49 +161,16 @@ async function category(inReq, _outResp) {
             list: videos,
         };
     } else {
-        const filters = [];
-        let $ = null;
-        if (page == 1 && Object.keys(extend).length == 0) {
-            const html = await request(`${url}/index.php/vodshow/${tid}-----------.html`);
-            $ = load(html);
-            $('a.library-item-first').map((_, fa) => {
-                const fva = $(fa.parent).find('div.library-list > a.library-item');
-                if (fva.length > 0) {
-                    const fvs = [];
-                    let fkey = 0;
-                    fva.each((i, va) => {
-                        const href = va.attribs.href.match(/vodshow\/(.*).html/)[1];
-                        const hrefs = href.split('-');
-                        if (i == 0) {
-                            fkey = getHrefInfoIdx(hrefs);
-                            if (fkey != 2)
-                                fvs.push({
-                                    n: '全部',
-                                    v: '',
-                                });
-                        }
-                        fvs.push({
-                            n: va.attribs.title.replace(/按|排序/g, ''),
-                            v: decodeURIComponent(hrefs[fkey].toString()),
-                        });
-                    });
-                    filters.push({
-                        key: fkey.toString(),
-                        name: '',
-                        init: fvs[0].v,
-                        value: fvs,
-                    });
-                }
-            });
-        }
-        if ($ === null) {
-            const href = [tid, '', '', '', '', '', '', '', page, '', '', ''];
-            Object.keys(extend).forEach((e) => {
-                href[parseInt(e)] = extend[e];
-            });
-            const html = await request(`${url}/index.php/vodshow/${href.join('-')}.html`);
-            $ = load(html);
-        }
+        // 语义化筛选 → vodshow 12 段 URL
+        // 位置：0=tid 1=area 2=sort 3=class 5=letter 8=page 11=year
+        const href = [tid, '', '', '', '', '', '', '', page, '', '', ''];
+        href[1] = extend.area || '';
+        href[2] = extend.sort || '';
+        href[3] = extend.class || '';
+        href[5] = extend.letter || '';
+        href[11] = extend.year || '';
+        const html = await request(`${url}/index.php/vodshow/${href.join('-')}.html`);
+        const $ = load(html);
         const videos = $('div.module-items > div.module-item')
           .map((_, div) => {
               const t = $(div).find('div.video-name a')[0];
@@ -177,15 +182,11 @@ async function category(inReq, _outResp) {
               };
           })
           .get();
-        const result = {
+        return {
             page: page,
             pagecount: videos.length < 70 ? page : page + 1,
             list: videos,
         };
-        if (filters.length > 0) {
-            result.filter = filters;
-        }
-        return result;
     }
 }
 

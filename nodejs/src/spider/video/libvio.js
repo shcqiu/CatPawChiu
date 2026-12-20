@@ -243,45 +243,33 @@ function parseDetail(html) {
     return { title, pic, year, intro, actor, director, area, online, disks };
 }
 
-/** 分类页筛选表（首页抓一次缓存） */
-function parseFilters(html) {
-    const at = html.indexOf('id="screenbox"');
-    if (at < 0) return null;
-    const scope = html.slice(at, at + 8000);
-    const keys = { '按剧情': 'class', '按地区': 'area', '按年份': 'year' };
-    const out = [];
-    for (const u of scope.matchAll(/<ul[^>]*>([\s\S]*?)<\/ul>/g)) {
-        const block = u[1];
-        const label = (block.match(/<span>(.*?)<\/span>/) || [])[1];
-        const name = label ? label.replace(/[：:]$/, '').trim() : '';
-        const key = keys[name];
-        if (!key) continue;
-        const values = [];
-        for (const a of block.matchAll(/<a(?![^>]*class="hide")[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)) {
-            const href = a[1], text = a[2].replace(/<[^>]+>/g, '').trim();
-            const parts = href.replace('.html', '').split('/show/').pop().split('-');
-            if (parts.length < 12) continue;
-            const value = key === 'class' ? decodeURIComponent(parts[3] || '')
-                : key === 'area' ? decodeURIComponent(parts[1] || '')
-                    : key === 'year' ? decodeURIComponent(parts[11] || '') : '';
-            if (value) values.push({ n: text, v: value });
-        }
-        if (values.length) out.push({ key, name: name.replace(/^按/, ''), value: values });
-    }
-    return out.length ? out : null;
+/**
+ * 筛选表（对齐牛二猫源 2026-12-19 立播版 fQt()）。
+ *
+ * 旧实现从分类页 HTML 动态解析 screenbox，站点有 PoW 盾时经常抓不到 → home.filters 为空、
+ * 客户端筛选面板出不来。改成硬编码 4 组（area/year/lang/by），与牛二一致，稳定可靠。
+ * 站点 show URL 13 段：/show/{tid}-{area}-{by}-{class}-{lang}-{letter}---{page}---{year}.html
+ */
+const F = (key, name, pairs) => ({key, name, value: pairs.map(([n, v]) => ({n, v}))});
+function buildFilters() {
+    const area = F('area', '地区', [
+        ['全部', ''], ['中国大陆', '中国大陆'], ['中国香港', '中国香港'], ['中国台湾', '中国台湾'],
+        ['美国', '美国'], ['日本', '日本'], ['韩国', '韩国'], ['英国', '英国'], ['法国', '法国'],
+        ['泰国', '泰国'], ['其他', '其他'],
+    ]);
+    const year = F('year', '年份', [
+        ['全部', ''], ...Array.from({length: 12}, (_, i) => { const y = String(2026 - i); return [y, y]; }),
+    ]);
+    const lang = F('lang', '语言', [
+        ['全部', ''], ['国语', '国语'], ['英语', '英语'], ['粤语', '粤语'], ['日语', '日语'], ['韩语', '韩语'],
+    ]);
+    const by = F('by', '排序', [['默认', ''], ['时间', 'time'], ['人气', 'hits'], ['评分', 'score']]);
+    const one = [area, year, lang, by];
+    return Object.fromEntries(CLASSES.map((c) => [c.type_id, one.map((f) => ({...f, value: [...f.value]}))]));
 }
 
 async function loadFilters() {
-    if (state.filters) return state.filters;
-    const acc = {};
-    for (const c of CLASSES) {
-        try {
-            const html = await fetchHtml(`${state.base}/type/${c.type_id}.html`);
-            const f = html ? parseFilters(html) : null;
-            if (f) acc[c.type_id] = f;
-        } catch (e) { /* 单类失败不影响其它 */ }
-    }
-    state.filters = Object.keys(acc).length ? acc : {};
+    if (!state.filters) state.filters = buildFilters();
     return state.filters;
 }
 
@@ -301,16 +289,21 @@ async function category(inReq) {
     let page = parseInt(inReq.body?.page, 10) || 1;
     const filters = inReq.body?.filters || {};
     const area = filters.area || '';
+    const by = filters.by || '';
     const cls = filters.class || '';
+    const lang = filters.lang || '';
+    const letter = filters.letter || '';
     const year = filters.year || '';
+    const hasFilter = [area, by, cls, lang, letter, year].some(Boolean);
     let url;
-    if (!area && !cls && !year) {
+    if (!hasFilter && !filters.__forceShow) {
+        // 无筛选时首页走 /type/{tid}.html（站点原生分类页，分页 /type/{tid}-{page}.html）
         url = page <= 1 ? `${state.base}/type/${typeId}.html` : `${state.base}/type/${typeId}-${page}.html`;
     } else {
-        const parts = [String(typeId), area, '', cls, '', '', '', '', '', '', '', year];
-        let path = parts.map((p) => (p ? encodeURIComponent(p) : '')).join('-');
-        if (page > 1) path += `-${page}`;
-        url = `${state.base}/show/${path}.html`;
+        // 牛二 show 格式：/show/{tid}-{area}-{by}-{class}-{lang}-{letter}---{page}---{year}.html
+        // 段位：0=tid 1=area 2=by 3=class 4=lang 5=letter 8=page 11=year
+        const parts = [String(typeId), area, by, cls, lang, letter, '', '', String(page), '', '', year];
+        url = `${state.base}/show/${parts.map((p) => (p ? encodeURIComponent(p) : '')).join('-')}.html`;
     }
     const html = await fetchHtml(url);
     if (!html) return { page, pagecount: page, limit: 0, total: 0, list: [] };
