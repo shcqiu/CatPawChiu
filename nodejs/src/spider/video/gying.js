@@ -61,6 +61,86 @@ const HOT_DIRS = [
 const PAGE_LIMIT = 30;      // 网盘链接分页（同上游 dj=30）
 const LIST_LIMIT = 48;      // 分类页每页条数（同上游 nst=48）
 
+/**
+ * 分类筛选（照站点 list.js 的 lobj + l.r，实测 2026-12-20）：
+ * 站点筛选接口 GET /res/{dir}?genre=..&year=..&region=..&lang=..&sort=..&quality=..&status=..&res=..
+ * 电影/剧集与动漫的类型、状态选项不同，按 dir 分别下发。
+ */
+const GENRE_MV = ['剧情','科幻','动作','喜剧','爱情','冒险','儿童','歌舞','音乐','奇幻','动画','恐怖','惊悚','丧尸','战争','传记','纪录','犯罪','悬疑','西部','灾难','古装','武侠','家庭','短片','校园','文艺','运动','青春','同性','励志','人性','美食','女性','治愈','历史','真人秀','脱口秀'];
+const GENRE_AC = ['剧情','萌系','科幻','日常','战斗','战争','热血','机战','游戏','搞笑','恋爱','后宫','百合','基腐','冒险','儿童','歌舞','音乐','奇幻','恐怖','惊悚','犯罪','悬疑','西部','灾难','古装','武侠','泡面','校园','运动','青春','美食','治愈','致郁','励志','历史','纪录','异世界'];
+const REGIONS = ['海外','欧美','亚洲','美国','日本','韩国','英国','法国','德国','印度','泰国','瑞典','巴西','大陆','香港','台湾','加拿大','俄罗斯','意大利','西班牙','澳大利亚'];
+const LANGS = ['英语','法语','国语','粤语','日语','韩语','泰语','德语','俄语','闽南语','丹麦语','波兰语','瑞典语','印地语','挪威语','意大利语','西班牙语','无对白'];
+const SORTS = ['添加时间','更新时间','上映时间','评分最高','评分人数','评分总人数','综合评分','在线最多','磁力最多','网盘最多','随机'];
+const SORT_VALUES = ['', 'uptime', 'date', 'score', 'number', 'numbers', 'cscore', 'zx', 'bt', 'wp', 'rand'];
+const QUALITIES = ['全部','720P','1080P','4K','8K','3D','BD','HDR','DV','原盘'];
+const QUALITY_VALUES = ['', '720P', '1080P', '4K', '8K', '3D', 'BD', 'HDR', 'DV', '原盘'];
+const RES_TYPES = ['全部','在线','磁力','网盘'];
+const RES_VALUES = ['', '在线', '磁力', '网盘'];
+
+const optList = (names, values = names) => [
+    { n: '全部', v: '' },
+    ...names.map((n, i) => ({ n, v: String(values[i] ?? n) })),
+];
+
+/** 站点「年代」是近三年=3 / 具体年份 / 20年代=120 / ... / 更早=1 */
+function yearOptions() {
+    const y = new Date().getFullYear();
+    const years = Array.from({ length: 10 }, (_, i) => y - i);
+    const names = ['全部', '近三年', ...years.map(String), '20年代', '10年代', '00年代', '90年代', '80年代', '70年代', '60年代', '更早'];
+    const values = ['', '3', ...years.map(String), '120', '110', '100', '90', '80', '70', '60', '1'];
+    return names.map((n, i) => ({ n, v: values[i] }));
+}
+
+/** filters[type_id]：电影/剧集共用一套（类型 39 项），动漫单独一套 */
+function buildFilters() {
+    const mk = (genres, isMovie) => [
+        { key: 'genre', name: '类型（可多选）', init: '', multiple: true, value: optList(genres) },
+        { key: 'year', name: '年代', init: '', value: yearOptions() },
+        { key: 'region', name: '地区', init: '', value: optList(REGIONS) },
+        { key: 'lang', name: '语言', init: '', value: optList(LANGS) },
+        { key: 'sort', name: '排序', init: '', value: optList(SORTS, SORT_VALUES) },
+        { key: 'quality', name: '画质', init: '', value: optList(QUALITIES, QUALITY_VALUES) },
+        { key: 'status', name: '状态', init: '', value: optList(isMovie ? ['预告','枪版'] : ['预告','连载','完结'], isMovie ? ['预告','抢先版'] : ['预告','连载','完结']) },
+        { key: 'res', name: '资源', init: '', value: optList(RES_TYPES, RES_VALUES) },
+        { key: 'imdb', name: 'IMDB', init: '', value: [{ n: '全部', v: '' }, { n: '仅 IMDB 评分', v: '1' }] },
+        { key: 'rrange', name: '评分', init: '', value: [
+            { n: '全部', v: '' }, { n: '9 分以上', v: '9_10' }, { n: '8 分以上', v: '8_10' },
+            { n: '7 分以上', v: '7_10' }, { n: '6 分以上', v: '6_10' }, { n: '5 分以上', v: '5_10' },
+        ] },
+        { key: 'srange', name: '评分人数', init: '', value: [
+            { n: '全部', v: '' }, { n: '1 万以上', v: '10000' }, { n: '5 千以上', v: '5000' },
+            { n: '1 千以上', v: '1000' }, { n: '1 百以上', v: '100' },
+        ] },
+        { key: 'trange', name: '时间', init: '', value: [
+            { n: '全部', v: '' }, { n: '7 天内', v: '7' }, { n: '30 天内', v: '30' },
+            { n: '60 天内', v: '60' }, { n: '120 天内', v: '120' },
+        ] },
+        { key: 'timetype', name: '时间依据', init: '', value: [
+            { n: '添加时间', v: '' }, { n: '更新时间', v: 'uptime' },
+            { n: isMovie ? '上映时间' : '首播时间', v: 'date' },
+        ] },
+    ];
+    // 热门榜（hits_*）走的是 /hits/{dir}/day 固定榜单，不支持筛选，不下发 filters
+    return { mv: mk(GENRE_MV, true), tv: mk(GENRE_MV, false), ac: mk(GENRE_AC, false) };
+}
+const FILTERS = buildFilters();
+
+/** 客户端 filters → /res 查询串（值沿用站点参数名，多个用 _ 连接） */
+function filterQuery(filters) {
+    if (!filters || typeof filters !== 'object') return '';
+    const qs = new URLSearchParams();
+    const keys = ['genre', 'year', 'region', 'lang', 'sort', 'quality', 'status', 'res', 'imdb', 'rrange', 'srange', 'trange', 'timetype'];
+    for (const k of keys) {
+        const v = filters[k];
+        if (v === undefined || v === null || v === '') continue;
+        const s = Array.isArray(v) ? v.filter(Boolean).join('_') : String(v).trim();
+        if (s) qs.set(k, s);
+    }
+    // 类型多选：站点靠 genres=1 开关才接受多个 genre（否则只取第一个）
+    if (Array.isArray(filters.genre) && filters.genre.filter(Boolean).length > 1) qs.set('genres', '1');
+    return qs.toString();
+}
+
 const enc = (tag, obj) => tag + Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
 const dec = (tag, id) => {
     const s = String(id || '');
@@ -462,7 +542,7 @@ async function init(inReq, _outResp) {
 }
 
 async function home(inReq, _outResp) {
-    return { class: [...HOT_DIRS, ...DIRS] };
+    return { class: [...HOT_DIRS, ...DIRS], filters: FILTERS };
 }
 
 async function category(inReq, _outResp) {
@@ -564,10 +644,22 @@ async function category(inReq, _outResp) {
         return { page: 1, pagecount: 1, total: list.length, limit: list.length, list };
     }
     const dir = DIR_SET.has(rawId) ? rawId : DIRS[0].type_id;
-    const qs = page > 1 ? `?page=${page}` : '';
-    const text = await fetchText(session, `/${dir}${qs}`);
-    const inlist = extractObj(text, 'inlist');
-    const pageObj = extractObj(text, 'page') || {};
+    // 走站点筛选接口 /res/{dir}?...（返回 JSON {inlist,page,footer}），而不是 HTML 首页壳；
+    // 这样筛选参数（genre/year/region/...）才能真正作用到列表。
+    const fq = filterQuery(inReq.body?.filters);
+    const params = [fq, page > 1 ? `page=${page}` : ''].filter(Boolean).join('&');
+    const text = await fetchText(session, `/res/${dir}${params ? '?' + params : ''}`);
+    let inlist = null;
+    let pageObj = {};
+    try {
+        const json = JSON.parse(text);
+        inlist = json?.inlist || null;
+        pageObj = json?.page || {};
+    } catch (e) {
+        // 兜底：老接口返回 HTML _obj 壳
+        inlist = extractObj(text, 'inlist');
+        pageObj = extractObj(text, 'page') || {};
+    }
     const list = inlistToVods(inlist).map(videoVod);
     if (!list.length) {
         await touch(inReq.server, session);
