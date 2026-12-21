@@ -3052,3 +3052,34 @@ body[data-color-scheme="cream"]::before {
   .site-manager .site-row { align-items: center !important; }
   .site-manager .site-row .site-side { align-items: center !important; }
 }
+
+/* ============================================================
+   展开三角移到网盘名称后面（2026-12-21）
+   部分手机 WebView 右侧的展开三角不渲染 → 把 .pan-toggle 挪进 .pan-title
+   紧跟名称（JSX 已改），这里改成紧凑图标按钮：与名称同行、垂直居中、
+   保证 28px 触摸区，常态/展开态统一外观（只靠箭头旋转表达）。
+   ============================================================ */
+@media (max-width: 760px) {
+  .pan-title { gap: 6px !important; }
+  /* 三角按钮放到名称前：紧凑、和名称一行的高度一致、可点击 */
+  .pan-title > .pan-toggle,
+  .pan-title > .pan-toggle.open,
+  .pan-title > .pan-toggle:hover {
+    width: 28px !important;
+    height: 28px !important;
+    flex: 0 0 28px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: var(--theme-input-bg) !important;
+    border: 1px solid var(--theme-border) !important;
+    border-radius: 7px !important;
+    color: var(--theme-accent) !important;
+    opacity: 1 !important;
+    align-self: center !important;
+  }
+  .pan-title > .pan-toggle .chevron { width: 14px; height: 14px; }
+  /* 名称紧跟三角，不再被右侧按钮挤压 */
+  .pan-title .pan-name { flex: 0 1 auto !important; }
+  /* 右侧按钮组只剩「刷新+开关」，保持右对齐、垂直居中 */
+  .pan-actions { gap: 8px !important; }
+}

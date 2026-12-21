@@ -4044,6 +4044,9 @@ function SortablePanRow({pan, expanded, status, onToggle, onEnable, onRecheck, c
       <div className="pan-row-head">
         <span className="pan-handle" {...attributes} {...listeners} title="拖拽排序"><GripIcon/></span>
         <div className="pan-title">
+          <button className={`pan-toggle ${expanded ? 'open' : ''}`} onClick={onToggle} title={expanded ? '收起' : '展开'}>
+            <Chevron up={expanded}/>
+          </button>
           <span className="pan-name">{pan.name}</span>
           {status?.sub && <span className="pan-sub">{status.sub}</span>}
         </div>
@@ -4052,9 +4055,6 @@ function SortablePanRow({pan, expanded, status, onToggle, onEnable, onRecheck, c
           <button className="pan-recheck" onClick={onRecheck} title="重新检测登录状态"
                   disabled={status?.checking}>{status?.checking ? '…' : '⟳'}</button>
           <Switch size="small" checked={pan.enable !== false} onChange={onEnable}/>
-          <button className={`pan-toggle ${expanded ? 'open' : ''}`} onClick={onToggle} title={expanded ? '收起' : '展开'}>
-            <Chevron up={expanded}/>
-          </button>
         </div>
       </div>
       {expanded && <div className="pan-row-body">{children}</div>}
@@ -4313,6 +4313,10 @@ function SiteAccounts() {
           <div className={`pan-row ${isOpen ? 'expanded' : ''}`} key={row.key}>
             <div className="pan-row-head">
               <div className="pan-title">
+                <button className={`pan-toggle ${isOpen ? 'open' : ''}`}
+                        onClick={() => openRow(row.key)} title={isOpen ? '收起' : '展开'}>
+                  <Chevron up={isOpen}/>
+                </button>
                 <span className="pan-name">{row.name}</span>
                 <span className="pan-sub">{row.kind}</span>
                 <div className="pan-badges">
@@ -4329,10 +4333,6 @@ function SiteAccounts() {
                 <button className="pan-recheck" onClick={() => recheck(row)}
                         title="用已保存的凭证重新检测登录状态" disabled={busy === row.key + ':recheck'}>
                   {busy === row.key + ':recheck' ? '…' : '⟳'}
-                </button>
-                <button className={`pan-toggle ${isOpen ? 'open' : ''}`}
-                        onClick={() => openRow(row.key)} title={isOpen ? '收起' : '展开'}>
-                  <Chevron up={isOpen}/>
                 </button>
               </div>
             </div>
@@ -4439,18 +4439,16 @@ function AccountCfgList({keys, title, tip, embedded = false}) {
           <div className={`pan-row ${isOpen ? 'expanded' : ''}`} key={cfg.key}>
             <div className="pan-row-head">
               <div className="pan-title">
-                <span className="pan-name">{cfg.name}</span>
-                <div className="pan-badges">
-                  {ok ? <Tag color="success" className="pan-badge">已配置</Tag>
-                      : <Tag className="pan-badge">未配置</Tag>}
-                </div>
-              </div>
-              <div className="pan-actions">
                 <button className={`pan-toggle ${isOpen ? 'open' : ''}`}
                         onClick={() => setExpanded(isOpen ? '' : cfg.key)}
                         title={isOpen ? '收起' : '展开'}>
                   <Chevron up={isOpen}/>
                 </button>
+                <span className="pan-name">{cfg.name}</span>
+                <div className="pan-badges">
+                  {ok ? <Tag color="success" className="pan-badge">已配置</Tag>
+                      : <Tag className="pan-badge">未配置</Tag>}
+                </div>
               </div>
             </div>
             {isOpen && (
