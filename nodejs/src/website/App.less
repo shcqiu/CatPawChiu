@@ -2928,3 +2928,51 @@ body[data-color-scheme="cream"]::before {
     max-width: none;
   }
 }
+
+/* ============================================================
+   手机端点击遮挡修复（2026-12-21）
+   1) 猫源 App 用 WebView 加载配置页，宿主 App 的原生标题栏是「覆盖层」，
+      压在 WebView 顶部约 46px（含状态栏时 46px + safe-area-inset-top）。
+      配置页自己的 header（体检/配色/导入/导出）原本贴在 WebView 顶部，
+      正好被这层原生标题栏盖住 → 内容整体下移，并让 header 吸附在原生栏下方。
+   2) 网盘行右侧「展开箭头 / 重新检测」按钮只有 26px 且颜色接近背景，
+      手机上既看不清也点不准 → 触摸区放大到 36px、加深颜色、加边框底。
+   ============================================================ */
+@media (max-width: 760px) {
+  .container {
+    /* 状态栏 + App 原生标题栏的高度，把内容推到原生栏下方。
+       max() 兜底：即使 WebView 没设 viewport-fit=cover 导致 safe-area 为 0，
+       也至少留 104px，保证 header 不被原生栏盖住。 */
+    padding-top: max(104px, calc(60px + env(safe-area-inset-top))) !important;
+  }
+  .app-header {
+    /* 吸附在原生栏下方，滚动到任何位置都能点到顶部按钮 */
+    position: sticky;
+    top: max(104px, calc(60px + env(safe-area-inset-top)));
+    z-index: 95;
+    /* 滚动时内容不会从 header 底下透出来 */
+    background: var(--theme-container-bg) !important;
+  }
+  .app-header .header-actions {
+    position: relative;
+    z-index: 2;
+  }
+  .app-header .header-actions .ant-btn,
+  .app-header .theme-inline-labeled {
+    position: relative;
+    z-index: 2;
+  }
+  /* 展开箭头 + 重新检测：放大触摸区、加深颜色、加深色边框底 */
+  .pan-actions { gap: 8px; }
+  .pan-toggle,
+  .pan-recheck {
+    position: relative;
+    z-index: 2;
+    width: 36px !important;
+    height: 36px !important;
+    color: var(--theme-accent) !important;
+    background: var(--theme-input-bg) !important;
+    border: 1px solid var(--theme-border) !important;
+    border-radius: 8px !important;
+  }
+}
