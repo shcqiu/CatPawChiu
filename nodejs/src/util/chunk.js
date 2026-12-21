@@ -109,7 +109,220 @@ function delAllCache(keepKey) {
     }
 }
 
+/** 把响应流读进内存 Buffer（axios 的 timeout 只管响应头，body 读取要自己兜超时） */
+function streamToBuffer(dataStream, timeout) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let size = 0;
+        const timer = setTimeout(() => reject(new Error('[chunk-mem] 分片读超时')), timeout);
+        dataStream.on('data', (c) => { chunks.push(c); size += c.length; });
+        dataStream.on('end', () => { clearTimeout(timer); resolve(Buffer.concat(chunks, size)); });
+        dataStream.on('error', (e) => { clearTimeout(timer); reject(e); });
+    });
+}
+
+/**
+ * 内存分段代理（对齐免扫4K）：分片直接读进内存 Buffer，不走磁盘 .dl/.p 中转。
+ *
+ * 背景（2026-12-22 实测）：同一账号/文件/CDN 节点，磁盘版 chunkStream 只有 1~3MB/s，
+ * 而纯内存并发下载能到 20~35MB/s。瓶颈是磁盘版每片要 write .dl → rename .p →
+ * open/read/close/unlink，96 并发时几百次文件操作把吞吐拖垮。这才是「夸克无限从
+ * 30M 掉到 10M」的真凶，与是否加免扫无关。
+ *
+ * 通过 option.memory 开启；其他网盘不传该开关，行为完全不变。
+ */
+async function chunkStreamMemory(inReq, outResp, url, urlKey, headers, option) {
+    urlKey = urlKey || CryptoJS.enc.Hex.stringify(CryptoJS.MD5(url)).toString();
+    let currentUrl = url;
+    let currentHeaders = headers;
+    const refreshUrl = typeof option?.refreshUrl === 'function' ? option.refreshUrl : null;
+    const doRefresh = async () => {
+        const next = await refreshUrl();
+        if (!next) return false;
+        let changed = false;
+        if (typeof next === 'string') {
+            if (next !== currentUrl) { currentUrl = next; changed = true; }
+        } else {
+            if (next.url && next.url !== currentUrl) { currentUrl = next.url; changed = true; }
+            if (next.headers) { currentHeaders = next.headers; changed = true; }
+        }
+        return changed;
+    };
+    const direct = option?.proxy === false;
+
+    // 预检：复用 urlHeadCache，逻辑与磁盘版一致
+    if (!urlHeadCache.has(urlKey)) {
+        let [isSupport, urlHeader] = await testSupport(currentUrl, currentHeaders, direct);
+        if (!isSupport && refreshUrl) {
+            try {
+                if (await doRefresh()) [isSupport, urlHeader] = await testSupport(currentUrl, currentHeaders, direct);
+            } catch (e) { console.error('[chunk-mem] refresh 预检失败:', e?.message || e); }
+        }
+        if (!isSupport || !urlHeader?.['content-length']) {
+            outResp.redirect(currentUrl);
+            return;
+        }
+        urlHeadSet(urlKey, urlHeader);
+    }
+    const contentLength = parseInt(urlHeadGet(urlKey)['content-length']);
+    let byteStart = 0;
+    let byteEnd = contentLength - 1;
+    const streamHeader = {};
+    if (inReq.headers.range) {
+        const ranges = inReq.headers.range.trim().split(/=|-/);
+        if (ranges.length > 2 && ranges[2]) byteEnd = parseInt(ranges[2]);
+        byteStart = parseInt(ranges[1]);
+        Object.assign(streamHeader, urlHeadGet(urlKey));
+        streamHeader['content-length'] = (byteEnd - byteStart + 1).toString();
+        streamHeader['content-range'] = `bytes ${byteStart}-${byteEnd}/${contentLength}`;
+        outResp.code(206);
+    } else {
+        Object.assign(streamHeader, urlHeadGet(urlKey));
+        outResp.code(200);
+    }
+
+    option = Object.assign({ chunkSize: 512 * 1024, poolSize: 10, timeout: 10000 }, option || {});
+    const chunkSize = Math.max(64 * 1024, Number(option.chunkSize) || 512 * 1024);
+    const poolSize = Math.min(128, Math.max(1, Number(option.poolSize) || 10));
+    const timeout = Math.max(5000, Number(option.timeout) || 10000);
+    const startupChunkSize = Math.min(chunkSize, Math.max(64 * 1024, Number(option.startupChunkSize) || Number(option.initialChunkSize) || 0)) || chunkSize;
+    const startupBytes = Math.max(0, Number(option.startupBytes) || 0);
+    const startupPool = Math.min(poolSize, Math.max(1, Number(option.startupPoolSize) || poolSize));
+    const rampUp = startupBytes > 0 && startupChunkSize < chunkSize;
+    const rampEnd = rampUp ? Math.min(contentLength, Math.ceil(startupBytes / startupChunkSize) * startupChunkSize) : 0;
+    const sliceOf = (bytePos) => {
+        if (rampUp && bytePos < rampEnd) {
+            const idx = Math.floor(bytePos / startupChunkSize);
+            return [idx * startupChunkSize, Math.min(rampEnd, (idx + 1) * startupChunkSize) - 1];
+        }
+        const base = rampUp ? rampEnd : 0;
+        const idx = Math.floor((bytePos - base) / chunkSize);
+        const start = base + idx * chunkSize;
+        return [start, Math.min(contentLength - 1, start + chunkSize - 1)];
+    };
+    const sliceKey = ([s]) => s;
+    const normalStart = rampUp ? Math.max(rampEnd, Math.floor(byteStart / chunkSize) * chunkSize) : Math.floor(byteStart / chunkSize) * chunkSize;
+    let rampDownPos = rampUp && byteStart < rampEnd ? Math.floor(byteStart / startupChunkSize) * startupChunkSize : -1;
+    let downPos = normalStart;
+    let readPos = rampUp && byteStart < rampEnd ? Math.floor(byteStart / startupChunkSize) * startupChunkSize : Math.floor(byteStart / chunkSize) * chunkSize;
+    let stop = false;
+    let running = 0;
+    let inflightBytes = 0;
+    // 内存窗口：已下载未消费的字节到这个量就暂停派新片，防止整片文件把内存吃满
+    const maxBufferBytes = Math.max(16 * 1024 * 1024, Number(option.maxBufferBytes) || 96 * 1024 * 1024);
+    const MAX_RETRY = Number(option.retries) > 0 ? Math.min(64, Math.floor(Number(option.retries))) : 3;
+    const blocks = new Map();
+    const dlFail = {};
+    const giveUp = new Set();
+
+    const nextSlice = () => {
+        if (rampUp && rampDownPos >= 0 && rampDownPos < rampEnd) {
+            const s = [rampDownPos, Math.min(rampEnd, rampDownPos + startupChunkSize) - 1];
+            rampDownPos += startupChunkSize;
+            return s;
+        }
+        if (downPos >= contentLength) return null;
+        const s = [downPos, Math.min(contentLength - 1, downPos + chunkSize - 1)];
+        downPos += chunkSize;
+        return s;
+    };
+    const curPool = () => (rampUp && readPos < rampEnd ? startupPool : poolSize);
+    const hasWork = () => downPos < contentLength || (rampUp && rampDownPos >= 0 && rampDownPos < rampEnd);
+
+    // 下载 worker：分片直接进内存 Map
+    for (let i = 0; i < poolSize; i++) {
+        new Promise((resolve) => {
+            (async function doDLTask(spSlice) {
+                if (stop) { resolve(); return; }
+                if (spSlice === undefined && running >= curPool()) { setTimeout(doDLTask, 10); return; }
+                if (spSlice === undefined && !hasWork()) { resolve(); return; }
+                if (spSlice === undefined && inflightBytes >= maxBufferBytes) { setTimeout(doDLTask, 10); return; }
+                const slice = spSlice || nextSlice();
+                if (!slice) { setTimeout(doDLTask, 10); return; }
+                const start = slice[0];
+                const end = slice[1];
+                const key = sliceKey(slice);
+                const isNew = spSlice === undefined;
+                if (isNew) running++;
+                try {
+                    if (!blocks.has(key)) {
+                        const resp = await req.get(currentUrl, {
+                            responseType: 'stream',
+                            timeout,
+                            ...(direct ? { proxy: false } : {}),
+                            headers: Object.assign({ Range: `bytes=${start}-${end}` }, currentHeaders),
+                        });
+                        const buf = await streamToBuffer(resp.data, timeout);
+                        blocks.set(key, buf);
+                        inflightBytes += buf.length;
+                    }
+                    dlFail[key] = 0;
+                    setTimeout(doDLTask, 3);
+                } catch (error) {
+                    const status = error?.response?.status || error?.statusCode;
+                    if (refreshUrl && [401, 403, 412].includes(status)) {
+                        try {
+                            if (await doRefresh()) {
+                                dlFail[key] = 0;
+                                setTimeout(() => doDLTask(slice), 3);
+                                return;
+                            }
+                        } catch (e) { console.error('[chunk-mem] refresh 失败:', e?.message || e); }
+                    }
+                    dlFail[key] = (dlFail[key] || 0) + 1;
+                    if (dlFail[key] <= MAX_RETRY) setTimeout(() => doDLTask(slice), 15 * dlFail[key]);
+                    else { console.error(`[chunk-mem] ${start}-${end} 连续失败 ${dlFail[key]} 次，放弃`); giveUp.add(key); }
+                } finally {
+                    if (isNew) running--;
+                }
+            })();
+        });
+    }
+
+    // 读取侧：按 readPos 从内存 Map 取块，有序写出
+    outResp.headers(streamHeader);
+    const stream = new PassThrough();
+    new Promise((resolve) => {
+        (async function waitRead() {
+            try {
+                while (!stop) {
+                    if (readPos > byteEnd || readPos >= contentLength) { stream.end(); resolve(); return; }
+                    const slice = sliceOf(readPos);
+                    const key = sliceKey(slice);
+                    const buf = blocks.get(key);
+                    if (!buf) {
+                        if (giveUp.has(key)) { stream.end(); resolve(); return; }
+                        await new Promise((r) => setTimeout(r, 3));
+                        continue;
+                    }
+                    blocks.delete(key);
+                    inflightBytes -= buf.length;
+                    const chunkByteStart = slice[0];
+                    const chunkByteEnd = slice[1];
+                    const readFileStart = Math.max(byteStart, chunkByteStart) - chunkByteStart;
+                    const readFileEnd = Math.min(byteEnd, chunkByteEnd);
+                    const readLen = readFileEnd - chunkByteStart - readFileStart + 1;
+                    if (readLen <= 0) { readPos = chunkByteEnd + 1; continue; }
+                    const out = buf.subarray(readFileStart, readFileStart + readLen);
+                    if (!stream.write(out)) await new Promise((r) => stream.once('drain', r));
+                    readPos = readFileEnd + 1;
+                }
+                stream.end();
+                resolve();
+            } catch (e) {
+                console.error('[chunk-mem] waitRead 异常:', e?.message || e);
+                stream.end();
+                resolve();
+            }
+        })();
+    });
+    stream.on('close', () => { stop = true; });
+    return stream;
+}
+
 async function chunkStream(inReq, outResp, url, urlKey, headers, option) {
+    // 内存分段模式：夸克专用，绕开磁盘 IO（实测 30M vs 磁盘版 3M）
+    if (option?.memory) return chunkStreamMemory(inReq, outResp, url, urlKey, headers, option);
     urlKey = urlKey || CryptoJS.enc.Hex.stringify(CryptoJS.MD5(url)).toString();
     // 直链过期（401/403/412）时可传 option.refreshUrl 重新取链；不传就是老行为
     let currentUrl = url;

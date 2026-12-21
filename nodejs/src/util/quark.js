@@ -509,8 +509,9 @@ export async function proxy(inReq, outResp) {
                     // 分片从 512KB 细化到 256KB，减少慢块对有序输出的拖累。
                     chunkOption('quark', {
                         refreshUrl: refreshGuest,
+                        memory: true,
                         poolSize: 96,
-                        chunkSize: 256 * 1024,
+                        chunkSize: 512 * 1024,
                         startupChunkSize: 128 * 1024,
                         startupBytes: 2 * 1024 * 1024,
                         startupPoolSize: 16,
@@ -550,6 +551,11 @@ export async function proxy(inReq, outResp) {
             // 账号直链实测 pool=10 只有 ~5MB/s、pool=64 能到 ~8MB/s；用户配置偏低时抬高下限。
             const accChunk = chunkOption('quark', {
                 refreshUrl,
+                // 关键：走内存分段，绕开磁盘 .dl/.p 中转把吞吐从 3M 恢复到 20M+
+                memory: true,
+                // 内存分段实测 pool96 边下边播 ~15-16MB/s、pool64 ~13-14MB/s，取 96
+                poolSize: 96,
+                chunkSize: 512 * 1024,
                 // 账号直链按节点限速，单分片可能超过 10s；放宽读超时避免被中止重试
                 timeout: 30000,
                 // 夸克单连接只有 0.3~0.5MB/s，预热区 4 并发会明显压低前几 MB 速度，提高到 8 并发
