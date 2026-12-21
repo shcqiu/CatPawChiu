@@ -11,7 +11,15 @@
  *   · 网盘分享链接（夸克为主）→ 交给 pan.detail
  *   · 磁力链接（几十条）       → 单独一条「磁力」线路，播放直接返回 magnet
  */
-const HOSTS = ['https://pomo.mom'];
+// 2026-12-22：pomo.mom 主站证书异常（Node 默认校验证书会 TLS 断开），
+// 同时官方导航页 pomo4k.com 给出多条等价线路。保留主站优先，逐条探活。
+const HOSTS = [
+  'https://pomo.mom',
+  'https://pomo4k.mom',
+  'https://www.pomo4k.mom',
+  'https://www.omo2.cc',
+  'https://omo1.cc',
+];
 
 const UA =
   'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36';
@@ -83,7 +91,10 @@ function request(url, opt) {
     let u;
     try { u = new URL(url); } catch (e) { return reject(e); }
     const lib = u.protocol === 'https:' ? https : http;
-    const r = lib.request(u, { method: 'GET', headers, timeout }, (res) => {
+    // 站点证书链已失效/不被信任，curl -k 与 Node 关闭校验均可正常取到页面；
+    // 仅对这个站源的请求关闭证书校验，不影响其他源。
+    const tlsOpt = u.protocol === 'https:' ? { rejectUnauthorized: false } : {};
+    const r = lib.request(u, Object.assign({ method: 'GET', headers, timeout }, tlsOpt), (res) => {
       const loc = res.headers.location;
       if (res.statusCode >= 300 && res.statusCode < 400 && loc && redirect < 4) {
         res.resume();
