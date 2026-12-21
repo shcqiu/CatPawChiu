@@ -507,14 +507,11 @@ export async function proxy(inReq, outResp) {
                     // 免扫与账号直链用不同 urlKey，避免共享 urlHeadCache / 分片缓存目录互相串数据
                     `${ids[1]}-free`,
                     guestStreamHeaders,
-                    // 对齐免扫4K：游客直链单连接限速约 0.1MB/s、靠多连接线性叠加。
-                    // 实测并发 32→2.9MB/s、64→4.8MB/s、96→5.0MB/s，故放开到 96；
-                    // 分片从 512KB 细化到 256KB，减少慢块对有序输出的拖累。
+                    // 分片大小/并发数读配置中心（chunkOption 里的 chunkKB/pool），不再硬编码覆盖。
+                    // 默认值已设成实测最快的 512KB×96；memory 是架构开关（内存分段），不暴露给用户。
                     chunkOption('quark', {
                         refreshUrl: refreshGuest,
                         memory: true,
-                        poolSize: 96,
-                        chunkSize: 512 * 1024,
                         startupChunkSize: 128 * 1024,
                         startupBytes: 2 * 1024 * 1024,
                         startupPoolSize: 16,
@@ -558,21 +555,17 @@ export async function proxy(inReq, outResp) {
                 }
                 return '';
             };
-            // 账号直链实测 pool=10 只有 ~5MB/s、pool=64 能到 ~8MB/s；用户配置偏低时抬高下限。
+            // 分片大小/并发数读配置中心（默认 512KB×96，实测最快），不再硬编码覆盖。
+            // memory 是架构开关（内存分段，绕开磁盘 IO），不暴露给用户配置。
             const accChunk = chunkOption('quark', {
                 refreshUrl,
-                // 关键：走内存分段，绕开磁盘 .dl/.p 中转把吞吐从 3M 恢复到 20M+
                 memory: true,
-                // 内存分段实测 pool96 边下边播 ~15-16MB/s、pool64 ~13-14MB/s，取 96
-                poolSize: 96,
-                chunkSize: 512 * 1024,
                 // 账号直链按节点限速，单分片可能超过 10s；放宽读超时避免被中止重试
                 timeout: 30000,
-                // 夸克单连接只有 0.3~0.5MB/s，预热区 4 并发会明显压低前几 MB 速度，提高到 8 并发
+                // 预热区 8 并发抢首帧
                 startupBytes: 2 * 1024 * 1024,
                 startupPoolSize: 8,
             });
-            accChunk.poolSize = Math.max(accChunk.poolSize, 64);
             return await chunkStream(
                 inReq,
                 outResp,

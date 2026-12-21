@@ -142,7 +142,7 @@ export default async function pans(fastify) {
       // 旧字段兼容：有 infinite 就算 infinite，否则有 raw 算 raw
       playMode: modes.includes('infinite') ? 'infinite' : (modes.includes('raw') ? 'raw' : 'infinite'),
       chunkKB: n(pan?.chunkKB, 16, 10240, dft.chunkKB),
-      pool: n(pan?.pool, 1, 64, dft.pool),
+      pool: n(pan?.pool, 1, 128, dft.pool),
       // 起播预热：缺省开，显式 false 才关
       rampUp: pan?.rampUp !== false,
     }

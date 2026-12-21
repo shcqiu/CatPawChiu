@@ -4016,7 +4016,7 @@ function PanPlaySetting({panKey, panName}) {
                          onBlur={() => commitNum('chunkKB')}
                          onPressEnter={() => commitNum('chunkKB')}/>
             <span className="pps-label">并发数：</span>
-            <InputNumber min={1} max={64} size="small" value={draft.pool}
+            <InputNumber min={1} max={128} size="small" value={draft.pool}
                          onChange={v => setDraft(d => ({...d, pool: v}))}
                          onBlur={() => commitNum('pool')}
                          onPressEnter={() => commitNum('pool')}/>
