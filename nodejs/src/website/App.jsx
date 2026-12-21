@@ -3047,6 +3047,9 @@ function Sites() {
         // type 以 /full-config 的 meta.type 为准；拿不到就用 api 末段（/spider/<key>/<type>）兜底
         type: latest.type ?? typeFromApi(latest.api) ?? typeFromApi(site.api) ?? site.type,
         health: latest.health || site.health,
+        // 自建源删除标记来自 /full-config 的 meta（/sites/list 里没有），必须显式补回
+        deletable: latest.deletable || site.deletable,
+        deleteKind: latest.deleteKind || site.deleteKind,
         defaultName,
         defaultGroup: latest.defaultGroup || latest.group || '影视',
       }
@@ -3060,6 +3063,8 @@ function Sites() {
           enable: true,
           t4: site.t4,
           cms: site.cms,
+          deletable: site.deletable,
+          deleteKind: site.deleteKind,
           api: site.api,
           type: site.type ?? typeFromApi(site.api),
           health: site.health,
@@ -3107,17 +3112,18 @@ function Sites() {
   }
 
   /**
-   * 删除自建 CMS / T4 站源。
-   * 这类源由「+ 添加」写进 /cms/list 或 /t4/list，key 即用户填的 name（配置端前面加了 nodejs_）。
-   * 从源列表移除后写回，后端 PUT /list 会自动 invalidateSpiders 让新列表立即生效；
-   * 本地 dataSource 同步移除，触发 /sites/list 自动保存，清掉改名 / 分组 / 顺序的残留。
+   * 删除「+ 添加」创建自建站源（CMS / T4 / Emby / Alist / 本地JS / 外部JS / 外部猫源）。
+   * 各类型来源不同，删除分派如下：
+   *   - cms / t4          ：读 /cms/list 或 /t4/list，按 name 过滤后 PUT 写回（后端自动 invalidateSpiders）
+   *   - emby              ：读 /emby/servers，按 id 过滤后 PUT 写回
+   *   - custom-source     ：DELETE /custom-sources/<key>（Alist / 本地JS / 外部JS / 外部猫源统一走这条）
+   * 删除后本地 dataSource 同步移除，触发 /sites/list 自动保存，清掉改名 / 分组 / 顺序残留。
+   * 内置站源没有 deletable 标记，不会出现删除按钮。
    */
   const deleteSite = (site) => {
-    const isT4 = !!site.t4
-    const isCms = !!site.cms
-    if (!isT4 && !isCms) return
-    const name = bareKey(site.key)
-    const api = isT4 ? '/t4/list' : '/cms/list'
+    const kind = site.deleteKind || (site.t4 ? 't4' : site.cms ? 'cms' : '')
+    if (!kind) return
+    const bare = bareKey(site.key)
     const label = site.customName || site.defaultName || stripGroupSuffix(site.name)
     Modal.confirm({
       title: `删除「${label}」？`,
@@ -3125,9 +3131,19 @@ function Sites() {
       okText: '删除', okType: 'danger', cancelText: '取消',
       onOk: async () => {
         try {
-          const list = await http.get(api, {skipErrorToast: true}) || []
-          const next = list.filter(r => String(r?.name || '').trim() !== name)
-          await http.put(api, next)
+          if (kind === 'custom-source') {
+            await http.delete(`/custom-sources/${encodeURIComponent(bare)}`)
+          } else if (kind === 'emby') {
+            const id = bare.startsWith('emby_') ? bare.slice(5) : bare
+            const list = await http.get('/emby/servers', {skipErrorToast: true}) || []
+            const next = list.filter(r => String(r?.id || '') !== id)
+            await http.put('/emby/servers', next)
+          } else {
+            const api = kind === 't4' ? '/t4/list' : '/cms/list'
+            const list = await http.get(api, {skipErrorToast: true}) || []
+            const next = list.filter(r => String(r?.name || '').trim() !== bare)
+            await http.put(api, next)
+          }
           touchedRef.current = true
           setDataSource(prev => prev.filter(x => x.key !== site.key))
           message.success(`已删除「${label}」，站源正在刷新`)
@@ -3629,7 +3645,7 @@ function Sites() {
                           ? () => setEditSite(site)   // 有多网址面板（含观影）：齿轮打开域名增删面板
                           : (accountTabOf(k) ? () => gotoAccountTab(accountTabOf(k), k) : () => setEditSite(site)))
                       : (accountTabOf(k) ? () => gotoAccountTab(accountTabOf(k), k) : null)}
-                    onDelete={(site.t4 || site.cms) ? () => deleteSite(site) : undefined}
+                    onDelete={(site.deletable || site.t4 || site.cms) ? () => deleteSite(site) : undefined}
                   />
                 )
               })}

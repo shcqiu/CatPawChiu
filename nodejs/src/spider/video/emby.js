@@ -164,6 +164,9 @@ export function createEmbySpider(serverCfg) {
             name: String(serverCfg?.name || 'Emby'),
             type: 3,
             searchable: true,
+            // 配置中心行内删除按钮识别用（「+ 添加」→ Emby 自建源）
+            deletable: true,
+            deleteKind: 'emby',
         },
         api: async (fastify) => {
             fastify.post('/init', async () => ({}));

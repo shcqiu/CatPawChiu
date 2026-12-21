@@ -152,6 +152,9 @@ export function createCmsSpider(name, address, flavor) {
             name,
             type: 3,
             [conf.metaFlag]: true,
+            // 配置中心行内删除按钮识别用（「+ 添加」→ CMS/T4 自建源）
+            deletable: true,
+            deleteKind: conf.metaFlag,
         },
         api: async (fastify) => {
             fastify.post('/init', init);

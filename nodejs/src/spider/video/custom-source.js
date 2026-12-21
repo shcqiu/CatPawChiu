@@ -321,13 +321,21 @@ function catSpider(row) {
 
 export function createCustomSpider(row) {
     if (!row?.enabled) return null;
+    let spider;
     switch (row.kind) {
         case 'js-local':
-        case 'js-external': return jsSpider(row);
-        case 'cat-external': return catSpider(row);
+        case 'js-external': spider = jsSpider(row); break;
+        case 'cat-external': spider = catSpider(row); break;
         case 'alist':
-        default: return alistSpider(row);
+        default: spider = alistSpider(row);
     }
+    // 配置中心行内删除按钮靠这两个标记识别：凡「+ 添加」创建的源都打上，
+    // 删除时按 deleteKind 分派到 /custom-sources/:key（本身已存在）。
+    if (spider?.meta) {
+        spider.meta.deletable = true;
+        spider.meta.deleteKind = 'custom-source';
+    }
+    return spider;
 }
 
 export default createCustomSpider;
