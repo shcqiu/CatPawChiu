@@ -339,6 +339,9 @@ async function getShareDownloadFast(shareId, stoken, fileId, fileToken, force) {
         else await applySetCookie(tk);
         const item = resp.data?.data?.[0];
         if (item?.download_url) {
+            // 直链与「签发它时最新的 __puus」绑定。把这份 cookie 快照随结果返回，
+            // 下载全程用它，避免并发请求里 initQuark() 重置全局 cookie 后用旧 __puus 打新直链 → 全部 412。
+            item._cookie = cookie;
             // 直链缓存 10 分钟：既省重复换 token，又不会拿到过期地址
             quarkDirectCache[fileId] = {data: item, expireAt: Date.now() + 10 * 60 * 1000};
             return item;
@@ -521,11 +524,13 @@ export async function proxy(inReq, outResp) {
                 );
             }
             const cachedDown = quarkDownloadingCache[ids[1]];
-            if (!cachedDown || cachedDown.expireAt < Date.now()) {
-                const down = await getDownload(shareId, decodeURIComponent(ids[0]), ids[1], ids[2], flag == 'down');
+            // 没有 _cookie 快照（旧缓存）或已过期：强制重取，确保拿到绑定正确 __puus 的直链
+            if (!cachedDown || cachedDown.expireAt < Date.now() || !cachedDown.data?._cookie) {
+                const down = await getShareDownloadFast(shareId, decodeURIComponent(ids[0]), ids[1], ids[2], true);
                 if (down) quarkDownloadingCache[ids[1]] = {data: down, expireAt: Date.now() + QUARK_DOWNLOAD_CACHE_TTL};
             }
-            downUrl = quarkDownloadingCache[ids[1]]?.data?.download_url || '';
+            const downData = quarkDownloadingCache[ids[1]]?.data;
+            downUrl = downData?.download_url || '';
             if (!downUrl) {
                 outResp.code(502).send('夸克取链失败，请重新打开分享或稍后重试');
                 return;
@@ -534,16 +539,21 @@ export async function proxy(inReq, outResp) {
                 outResp.redirect(downUrl);
                 return;
             }
+            // 关键：锁定「签发这条直链时的 __puus」快照。全局 cookie 会被并发的 initQuark()
+            // 重置成 DB 旧值（免扫/其他线路请求都会触发），若下载用全局 cookie → 旧 __puus 打新直链 → 全部 412。
+            // 实测：新 cookie 32/32 全 206，旧 cookie 32/32 全 412。故整条流只用这份快照。
+            let dlCookie = downData?._cookie || cookie;
+            const accHeaders = () => Object.assign({Cookie: dlCookie}, baseHeader);
             // 分片请求遇到 401/403/412（直链过期或 __puus 轮换）时强制换一条新链再继续。
-            // 关键：新直链与签发它时最新的 __puus 绑定，必须把最新 Cookie 一起返回给 chunk.js，
-            // 否则新链配旧 Cookie 立刻再 412，陷入换链死循环——这正是之前「无限越播越慢」的根因。
+            // 换链后把新的 _cookie 快照一起更新，headers 用新快照，避免新链配旧 Cookie 再 412。
             const refreshUrl = async () => {
                 const fresh = await getShareDownloadFast(shareId, decodeURIComponent(ids[0]), ids[1], ids[2], true);
                 if (fresh?.download_url) {
                     quarkDownloadingCache[ids[1]] = {data: fresh, expireAt: Date.now() + QUARK_DOWNLOAD_CACHE_TTL};
+                    dlCookie = fresh._cookie || cookie;
                     return {
                         url: fresh.download_url,
-                        headers: Object.assign({Cookie: cookie}, baseHeader),
+                        headers: accHeaders(),
                     };
                 }
                 return '';
@@ -568,12 +578,7 @@ export async function proxy(inReq, outResp) {
                 outResp,
                 downUrl,
                 ids[1],
-                Object.assign(
-                    {
-                        Cookie: cookie,
-                    },
-                    baseHeader,
-                ),
+                accHeaders(),
                 accChunk,
             );
         }
