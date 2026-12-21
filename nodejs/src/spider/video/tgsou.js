@@ -97,9 +97,16 @@ function replaceTitle(text) {
   return (t || '').trim();
 }
 
+/**
+ * 空白 / 标点 / 符号（ASCII + 常见全角/CJK）。
+ * 不用 /[\s\p{P}\p{S}]/u：部分移动端 JS 引擎不支持 Unicode 属性转义，
+ * 会在加载 bundle 时直接抛 "Invalid property name in character class"。
+ */
+const PUNCT_SYMBOL_RE = /[\s!-\/:-@\[-`{-~\u00a1-\u00bf\u2000-\u206f\u2e00-\u2e7f\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\uffe0-\uffee]+/g;
+
 /** 繁转简 + 小写 + 去掉空白/标点，避免标题写法差异影响匹配 */
 function normalizeForMatch(text) {
-  return toSimplified(String(text || '').toLowerCase()).replace(/[\s\p{P}\p{S}]+/gu, '');
+  return toSimplified(String(text || '').toLowerCase()).replace(PUNCT_SYMBOL_RE, '');
 }
 
 /**
