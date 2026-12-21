@@ -458,11 +458,12 @@ export async function proxy(inReq, outResp) {
         } else {
             // 免扫线路：flag=free 时强制游客取链 + 无 Cookie 代理，不碰账号通道
             if (flag == 'free') {
-                if (!quarkGuestCache[ids[1]]) {
-                    const down = await getGuestDownload(shareId, decodeURIComponent(ids[0]), ids[1], ids[2]);
-                    if (down) quarkGuestCache[ids[1]] = down;
+                // quarkGuestCache 存的是 {data: item, expireAt} 包装，不能直接当 item 读
+                let guest = quarkGuestCache[ids[1]]?.data || null;
+                if (!guest) {
+                    guest = await getGuestDownload(shareId, decodeURIComponent(ids[0]), ids[1], ids[2]);
                 }
-                downUrl = quarkGuestCache[ids[1]]?.download_url || '';
+                downUrl = guest?.download_url || '';
                 if (!downUrl) {
                     outResp.code(502).send('夸克免扫取链失败，请重新打开分享或稍后重试');
                     return;
@@ -471,10 +472,17 @@ export async function proxy(inReq, outResp) {
                     inReq,
                     outResp,
                     downUrl,
-                    ids[1],
+                    // 免扫与账号直链用不同 urlKey，避免共享 urlHeadCache / 分片缓存目录互相串数据
+                    `${ids[1]}-free`,
                     guestStreamHeaders,
-                    // 夸克游客直链单连接限速约 0.1MB/s，靠多连接线性叠加：拉满 32 并发
-                    chunkOption('quark', {poolSize: 32}),
+                    // 夸克游客直链单连接限速约 0.1MB/s，靠多连接线性叠加：32 并发 + 小分片抢首帧
+                    chunkOption('quark', {
+                        poolSize: 32,
+                        chunkSize: 512 * 1024,
+                        startupChunkSize: 128 * 1024,
+                        startupBytes: 2 * 1024 * 1024,
+                        startupPoolSize: 8,
+                    }),
                 );
             }
             if (!quarkDownloadingCache[ids[1]]) {
