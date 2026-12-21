@@ -167,7 +167,11 @@ async function loadJs(row) {
             module: moduleObj,
             exports: moduleObj.exports,
             console,
-            URL, URLSearchParams, TextEncoder, TextDecoder,
+            // 部分移动端引擎没有这些全局，直接引用会 ReferenceError，按需挂载
+            ...(typeof URL !== 'undefined' ? {URL} : {}),
+            ...(typeof URLSearchParams !== 'undefined' ? {URLSearchParams} : {}),
+            ...(typeof TextEncoder !== 'undefined' ? {TextEncoder} : {}),
+            ...(typeof TextDecoder !== 'undefined' ? {TextDecoder} : {}),
             // 网络只留受控入口：协议白名单 + 环回/link-local 拦截 + 固定超时
             __CAT_UTIL__: {
                 fetch: (url, opts = {}) => safeGet(url, {timeout: TIMEOUT_NORMAL, ...opts}, {allowPrivate: true, allowLoopback: true}),
