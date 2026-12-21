@@ -2754,6 +2754,12 @@ body[data-color-scheme="cream"]::before {
   color: var(--theme-accent);
   transform: none;
 }
+/* 自建源删除按钮：默认低调，悬停转危险色，避免误触 */
+.site-ops .site-del { color: var(--theme-muted); }
+.site-ops .site-del:hover {
+  background: var(--theme-accent-soft);
+  color: var(--ui-danger);
+}
 
 /* 健康分徽标：状态点 + 分数 + 耗时，等宽对齐 */
 .site-manager .site-row .site-health {
@@ -2819,7 +2825,7 @@ body[data-color-scheme="cream"]::before {
 /* ---- 右侧固定列：不同行的按钮数量/健康分有无不再影响对齐 ---- */
 .site-manager .site-row .site-side {
   display: grid;
-  grid-template-columns: 160px 132px;
+  grid-template-columns: 160px auto;
   align-items: center;
   gap: 10px;
   margin-left: auto;
@@ -2832,23 +2838,15 @@ body[data-color-scheme="cream"]::before {
 }
 .site-manager .site-row .site-ops {
   grid-column: 2;
-  display: grid;
-  grid-template-columns: repeat(4, 28px);
+  display: flex;
+  flex-wrap: nowrap;
   gap: 2px;
   align-items: center;
   justify-self: end;
-  width: 132px;
   padding-left: 10px;
   border-left: 1px solid var(--theme-border);
 }
-.site-manager .site-row .site-test { grid-column: 1; }
-.site-manager .site-row .site-switch {
-  grid-column: 2;
-  justify-self: center;
-  margin: 0;
-}
-.site-manager .site-row .site-rename { grid-column: 3; }
-.site-manager .site-row .site-cfg { grid-column: 4; }
+.site-manager .site-row .site-ops .ant-switch { margin: 0 4px; }
 
 @media (max-width: 760px) {
   .site-manager .site-row .site-side {

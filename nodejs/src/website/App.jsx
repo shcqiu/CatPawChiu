@@ -25,7 +25,7 @@ import {
 import axios from 'axios'
 import dayjs from 'dayjs'
 import copy from 'copy-to-clipboard';
-import { MinusCircleOutlined, PlusOutlined, UpOutlined, DownOutlined, FormOutlined, SettingOutlined, ThunderboltOutlined, RightOutlined, SearchOutlined, CheckCircleFilled, CloudOutlined, AppstoreOutlined, MessageOutlined, SyncOutlined, SunOutlined, MoonOutlined, BgColorsOutlined } from '@ant-design/icons';
+import { MinusCircleOutlined, PlusOutlined, UpOutlined, DownOutlined, FormOutlined, SettingOutlined, ThunderboltOutlined, RightOutlined, SearchOutlined, CheckCircleFilled, CloudOutlined, AppstoreOutlined, MessageOutlined, SyncOutlined, SunOutlined, MoonOutlined, BgColorsOutlined, DeleteOutlined } from '@ant-design/icons';
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, useDroppable, closestCenter } from '@dnd-kit/core';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import {
@@ -2657,7 +2657,7 @@ function SortableGroupRow({group, count, index, total, onMove}) {
 }
 
 /** 上游风格 · 可拖拽站源行 */
-function SortableSiteRow({site, status, testing, testResult, draggable = true, onTest, onEnable, onEdit, onRename}) {
+function SortableSiteRow({site, status, testing, testResult, draggable = true, onTest, onEnable, onEdit, onRename, onDelete}) {
   // 「按类型」视图下拖拽没有意义（拖过去会改分类而不是类型），直接禁用
   const {attributes, listeners, setNodeRef, transform, transition, isDragging} = useSortable({id: site.key, disabled: !draggable});
   const style = {transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 2 : undefined};
@@ -2738,6 +2738,11 @@ function SortableSiteRow({site, status, testing, testResult, draggable = true, o
             </button>
           )}
           {onEdit && <button className="site-edit site-cfg" onClick={onEdit} title="配置站点"><SettingOutlined/></button>}
+          {onDelete && (
+            <button className="site-edit site-del" onClick={onDelete} title="删除这个自建站源">
+              <DeleteOutlined/>
+            </button>
+          )}
         </span>
       </div>
     </div>
@@ -3099,6 +3104,38 @@ function Sites() {
     touchedRef.current = true
     setRenameSite(null)
     message.success('已恢复默认名称，自动保存中')
+  }
+
+  /**
+   * 删除自建 CMS / T4 站源。
+   * 这类源由「+ 添加」写进 /cms/list 或 /t4/list，key 即用户填的 name（配置端前面加了 nodejs_）。
+   * 从源列表移除后写回，后端 PUT /list 会自动 invalidateSpiders 让新列表立即生效；
+   * 本地 dataSource 同步移除，触发 /sites/list 自动保存，清掉改名 / 分组 / 顺序的残留。
+   */
+  const deleteSite = (site) => {
+    const isT4 = !!site.t4
+    const isCms = !!site.cms
+    if (!isT4 && !isCms) return
+    const name = bareKey(site.key)
+    const api = isT4 ? '/t4/list' : '/cms/list'
+    const label = site.customName || site.defaultName || stripGroupSuffix(site.name)
+    Modal.confirm({
+      title: `删除「${label}」？`,
+      content: '会移除这个自建站源，站源列表随即刷新；此操作不可恢复。',
+      okText: '删除', okType: 'danger', cancelText: '取消',
+      onOk: async () => {
+        try {
+          const list = await http.get(api, {skipErrorToast: true}) || []
+          const next = list.filter(r => String(r?.name || '').trim() !== name)
+          await http.put(api, next)
+          touchedRef.current = true
+          setDataSource(prev => prev.filter(x => x.key !== site.key))
+          message.success(`已删除「${label}」，站源正在刷新`)
+        } catch (e) {
+          message.error(e?.message || '删除失败')
+        }
+      },
+    })
   }
 
   /**
@@ -3592,6 +3629,7 @@ function Sites() {
                           ? () => setEditSite(site)   // 有多网址面板（含观影）：齿轮打开域名增删面板
                           : (accountTabOf(k) ? () => gotoAccountTab(accountTabOf(k), k) : () => setEditSite(site)))
                       : (accountTabOf(k) ? () => gotoAccountTab(accountTabOf(k), k) : null)}
+                    onDelete={(site.t4 || site.cms) ? () => deleteSite(site) : undefined}
                   />
                 )
               })}
