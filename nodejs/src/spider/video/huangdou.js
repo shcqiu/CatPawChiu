@@ -205,22 +205,30 @@ function parseDetail(html, id) {
         || html.match(/class="dm-detail-cover[^"]*"[^>]*>[\s\S]{0,200}?src="([^"]+)"/i);
     if (mc) cover = abs(mc[1]);
     const eps = [];
+    const freeEps = [];
     const seen = new Set();
-    let re = /class="dm-ep[^"]*"[^>]*href="\/watch\/details\/[^"]+\?ep=(\d+)"[^>]*data-ep="(\d+)"/g;
+    let re = /class="dm-ep[^"]*"[^>]*href="\/watch\/details\/[^"]+\?ep=(\d+)"[^>]*data-ep="(\d+)"[^>]*data-ep-free="(\d+)"/g;
     let m;
     while ((m = re.exec(html))) {
         const n = num(m[2] || m[1]);
-        if (!seen.has(n)) { seen.add(n); eps.push(n); }
+        if (!seen.has(n)) {
+            seen.add(n);
+            eps.push(n);
+            if (m[3] === '1') freeEps.push(n);
+        }
     }
     if (!eps.length) {
         re = /data-ep="(\d+)"/g;
         while ((m = re.exec(html))) {
             const n = num(m[1]);
-            if (!seen.has(n)) { seen.add(n); eps.push(n); }
+            if (!seen.has(n)) { seen.add(n); eps.push(n); freeEps.push(n); }
         }
     }
     eps.sort((a, b) => a - b);
-    return {title: title || id, cover, eps};
+    freeEps.sort((a, b) => a - b);
+    // 站点第 2 集起多为金币付费（data-ep-free=0），m3u8 返回 402；只下发免费可播集数。
+    const playable = freeEps.length ? freeEps : eps;
+    return {title: title || id, cover, eps: playable, totalEps: eps.length};
 }
 
 async function home(inReq) {
@@ -256,12 +264,17 @@ async function detail(inReq) {
         if (!id) continue;
         try {
             const d = parseDetail(await getHtml('/series/details/' + encodeURIComponent(id) + '.html'), id);
-            const eps = d.eps.map((n) => `第${n}集$${n}`).join('#');
+            // 分集播放串必须带影片 ID：客户端 play 只传这里的 id，不能只传集数。
+            // 旧格式「第N集$N」会让 /play 生成 /play/1/1.m3u8（N 被当成影片 ID）→ loading failed。
+            // 用 | 而不是第二个 $，避免客户端按 $ 切分时丢掉集数（Emby 源同款写法）。
+            const eps = d.eps.map((n) => `第${n}集$hd_${id}|${n}`).join('#');
             list.push({
                 vod_id: 'hd_' + id,
                 vod_name: d.title,
                 vod_pic: d.cover,
-                vod_remarks: d.eps.length ? `共${d.eps.length}集` : '',
+                vod_remarks: d.eps.length
+                    ? (d.totalEps > d.eps.length ? `共${d.totalEps}集 · 免费${d.eps.length}集` : `共${d.eps.length}集`)
+                    : '',
                 type_name: '短剧',
                 vod_play_from: eps ? '黄豆' : '',
                 vod_play_url: eps,
@@ -275,7 +288,8 @@ async function detail(inReq) {
 
 async function play(inReq) {
     const raw = text(inReq.body?.id).replace(/^hd_/, '');
-    const parts = raw.split('$');
+    // 兼容 hd_影片ID|集数（当前下发格式）与 hd_影片ID$集数（早期手工格式）
+    const parts = raw.split(/[|$]/);
     const id = parts[0];
     const ep = num(parts[1]);
     if (!id) return {parse: 0, url: '', header: {}};
