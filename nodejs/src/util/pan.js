@@ -54,17 +54,17 @@ const PAN_DETAIL_CONCURRENCY = 4;
 /**
  * 网盘线路名：每个网盘只保留一条最优线路（2026-12-19 按用户要求精简）。
  * 之前一个分享会展开「原画 / 极速 / 无限」多条，详情页线路列表太长；
- * 现在每家只留一条：百度=无限速、夸克跟随配置中心播放模式、UC/优汐=无限速。
+ * 现在每家只留一条：百度/夸克/UC 跟随配置中心播放模式，选无限显示无限、选原画显示原画。
  * 后缀语义不变，playModeForFlag 仍按「无限/原画」强制选解析通道：
  *   - `${n}无限` 含「无限」→ infinite 通道（原 `${n}原画(无限)`）
  *   - `${n}原画` 含「原画」→ 原画通道
  * 前缀 n 是网盘配置名（百度/夸克/优汐…），flagIs 用它判断网盘类型，保持不变。
  */
+const playModeLabel = (key, n) => `${n}${panPlayMode(key).infinite ? '无限' : '原画'}`;
 const PAN_LINE_VARIANTS = {
-    baidu: (n) => [`${n}无限`],
-    // 夸克跟随配置中心：无限→夸克无限，原画→夸克原画；避免配置选无限但线路名固定原画
-    quark: (n) => [panPlayMode('quark').infinite ? `${n}无限` : `${n}原画`],
-    uc: (n) => [`${n}无限`],
+    baidu: (n) => [playModeLabel('baidu', n)],
+    quark: (n) => [playModeLabel('quark', n)],
+    uc: (n) => [playModeLabel('uc', n)],
     yidong: (n) => [`${n}原画`, `${n}极速`],
 };
 function lineVariants(key, name) {
