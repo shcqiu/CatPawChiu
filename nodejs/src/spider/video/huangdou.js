@@ -13,27 +13,27 @@
  * 全部失败时统一返回空列表，不抛 5xx（沿用本项目站源异常降级约定）。
  */
 import axios from 'axios';
-import {TIMEOUT_NORMAL} from '../../util/timeouts.js';
 
-// 官方备用地址（https://gitlab.com/aidj/hd，2026-12-19 更新）。已实测可用：
-// aihddj.net / aihdshort.com / aihdsp.com / aihdsp.net / hddj2.cc / hddj3.cc / hddj3.net
-// / hddj4.cc / hdshort.cc / hdshort.net / hdshort.tv / huangdoudj.net / hddoudj.com
+// 官方备用地址（https://gitlab.com/aidj/hd，2026-12-19 更新）。
+// 2026-12-22 实测：aihddj.net 频繁 12s 超时，已从首位降权；hdshort.net / aihdshort.com
+// / hddj2.cc / hdshort.cc / aihdsp.net 稳定且 1.8~2.7s 返回。按速度排序，逐批并发探测。
 const BASES = [
-    'https://aihddj.net',
+    'https://hdshort.net',
     'https://aihdshort.com',
     'https://hddj2.cc',
-    'https://hddj3.cc',
+    'https://hdshort.cc',
+    'https://aihdsp.net',
+    'https://aihdsp.com',
     'https://hddj3.net',
     'https://hddj4.cc',
-    'https://hdshort.cc',
-    'https://hdshort.net',
-    'https://hdshort.tv',
     'https://huangdoudj.net',
+    'https://aihddj.net', // 早期首选，现频繁超时，降权保留
+    'https://hddj3.cc',
+    'https://hdshort.tv',
     'https://hddoudj.com',
-    'https://aihdsp.com',
-    'https://aihdsp.net',
     'https://hddj.tv', // 主站兜底（当前失效，保留以便日后恢复）
 ];
+const HD_TIMEOUT = 6000;
 let preferredBase = '';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
@@ -89,32 +89,70 @@ function orderedBases() {
     return out;
 }
 
+async function fetchOne(base, path) {
+    const url = /^https?:\/\//i.test(path) ? path : base + (path.startsWith('/') ? path : '/' + path);
+    const resp = await axios.get(url, {
+        headers: {
+            'User-Agent': UA,
+            Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'zh-CN,zh;q=0.9',
+            'Accept-Encoding': 'identity', // 站点 Brotli 响应在 axios 下会解压中断
+            Referer: base + '/',
+            Origin: base,
+        },
+        timeout: HD_TIMEOUT, // 单个域名短超时，避免坏域名拖垮手机端加载
+        proxy: false, // 绕开系统代理，否则 ECONNRESET
+        validateStatus: () => true,
+    });
+    if (resp.status < 200 || resp.status >= 300) throw new Error(`HTTP ${resp.status}`);
+    const html = String(resp.data || '');
+    if (!html) throw new Error('empty body');
+    return html;
+}
+
+/** 第一个成功的结果就返回；全部失败才返回 null（不用 Promise.any，兼容手机端 Hermes） */
+function firstSuccess(tasks) {
+    return new Promise((resolve) => {
+        let pending = tasks.length;
+        let done = false;
+        if (!pending) return resolve(null);
+        tasks.forEach((p) => {
+            p.then((v) => {
+                if (done) return;
+                if (v) { done = true; resolve(v); return; }
+                if (--pending === 0) { done = true; resolve(null); }
+            });
+        });
+    });
+}
+
 async function getHtml(path) {
     let lastErr = null;
-    for (const base of orderedBases()) {
-        const url = /^https?:\/\//i.test(path) ? path : base + (path.startsWith('/') ? path : '/' + path);
-        try {
-            const resp = await axios.get(url, {
-                headers: {
-                    'User-Agent': UA,
-                    Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
-                    'Accept-Language': 'zh-CN,zh;q=0.9',
-                    'Accept-Encoding': 'identity', // 站点 Brotli 响应在 axios 下会解压中断
-                    Referer: base + '/',
-                    Origin: base,
-                },
-                timeout: TIMEOUT_NORMAL,
-                proxy: false, // 绕开系统代理，否则 ECONNRESET
-                validateStatus: () => true,
-            });
-            if (resp.status < 200 || resp.status >= 300) { lastErr = new Error(`HTTP ${resp.status}`); continue; }
-            const html = String(resp.data || '');
-            if (!html) { lastErr = new Error('empty body'); continue; }
-            if (preferredBase !== base) preferredBase = base; // 探活成功，记住
-            return html;
-        } catch (e) {
+    // 已探活成功过就直接用，不再并发探测，省掉后续列表/详情/搜索的多余请求
+    if (preferredBase) {
+        try { return await fetchOne(preferredBase, path); }
+        catch (e) {
             lastErr = e;
-            console.warn('[huangdou] 域名失败，尝试下一个:', base, e?.message || e);
+            console.warn('[huangdou] 已记录域名失败，重新探测:', preferredBase, e?.message || e);
+            preferredBase = '';
+        }
+    }
+    const bases = orderedBases();
+    // 4 个一组并发探测，第一个成功即返回；手机端首屏不再被单个坏域名拖到十几秒。
+    for (let i = 0; i < bases.length; i += 4) {
+        const batch = bases.slice(i, i + 4);
+        const ok = await firstSuccess(batch.map(async (base) => {
+            try {
+                return {base, html: await fetchOne(base, path)};
+            } catch (e) {
+                lastErr = e;
+                console.warn('[huangdou] 域名失败，尝试下一个:', base, e?.message || e);
+                return null;
+            }
+        }));
+        if (ok) {
+            preferredBase = ok.base; // 探活成功，记住
+            return ok.html;
         }
     }
     throw lastErr || new Error('所有域名均不可用');
