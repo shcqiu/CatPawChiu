@@ -4044,10 +4044,10 @@ function SortablePanRow({pan, expanded, status, onToggle, onEnable, onRecheck, c
       <div className="pan-row-head">
         <span className="pan-handle" {...attributes} {...listeners} title="拖拽排序"><GripIcon/></span>
         <div className="pan-title">
+          <span className="pan-name">{pan.name}</span>
           <button className={`pan-toggle ${expanded ? 'open' : ''}`} onClick={onToggle} title={expanded ? '收起' : '展开'}>
             <Chevron up={expanded}/>
           </button>
-          <span className="pan-name">{pan.name}</span>
           {status?.sub && <span className="pan-sub">{status.sub}</span>}
         </div>
         <div className="pan-badges"><StatusTags r={status}/></div>
@@ -4313,11 +4313,11 @@ function SiteAccounts() {
           <div className={`pan-row ${isOpen ? 'expanded' : ''}`} key={row.key}>
             <div className="pan-row-head">
               <div className="pan-title">
+                <span className="pan-name">{row.name}</span>
                 <button className={`pan-toggle ${isOpen ? 'open' : ''}`}
                         onClick={() => openRow(row.key)} title={isOpen ? '收起' : '展开'}>
                   <Chevron up={isOpen}/>
                 </button>
-                <span className="pan-name">{row.name}</span>
                 <span className="pan-sub">{row.kind}</span>
                 <div className="pan-badges">
                   {row.configured
@@ -4439,12 +4439,12 @@ function AccountCfgList({keys, title, tip, embedded = false}) {
           <div className={`pan-row ${isOpen ? 'expanded' : ''}`} key={cfg.key}>
             <div className="pan-row-head">
               <div className="pan-title">
+                <span className="pan-name">{cfg.name}</span>
                 <button className={`pan-toggle ${isOpen ? 'open' : ''}`}
                         onClick={() => setExpanded(isOpen ? '' : cfg.key)}
                         title={isOpen ? '收起' : '展开'}>
                   <Chevron up={isOpen}/>
                 </button>
-                <span className="pan-name">{cfg.name}</span>
                 <div className="pan-badges">
                   {ok ? <Tag color="success" className="pan-badge">已配置</Tag>
                       : <Tag className="pan-badge">未配置</Tag>}
