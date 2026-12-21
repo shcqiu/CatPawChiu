@@ -1226,6 +1226,14 @@ body[data-color-scheme="aurora"]::before {
   line-height: 1.6;
   color: var(--theme-muted);
 }
+.rename-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  .rename-label { flex: 0 0 34px; font-size: 12.5px; color: var(--theme-muted); }
+  .ant-input-affix-wrapper, .ant-select { flex: 1 1 auto; min-width: 0; }
+}
 .rename-foot {
   display: flex;
   align-items: center;

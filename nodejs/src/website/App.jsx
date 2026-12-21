@@ -2777,10 +2777,11 @@ function Sites() {
   const [groupOrderOpen, setGroupOrderOpen] = useState(false)
   const [groupOrderDraft, setGroupOrderDraft] = useState([])
   const [groupOrderSaving, setGroupOrderSaving] = useState(false)
-  // 自定义名称弹窗：renameSite = 正在改名的站源，renameVal = 输入框内容（不含分类后缀）
+  // 自定义名称弹窗：renameSite = 正在编辑的站源，renameVal = 名称（不含分类后缀），renameGroup = 分类
   const [renameSite, setRenameSite] = useState(null)
   const [syncingClient, setSyncingClient] = useState(false)
   const [renameVal, setRenameVal] = useState('')
+  const [renameGroup, setRenameGroup] = useState('')
   // 正在拖拽的站源（渲染 DragOverlay 跟随指针，跨分类拖动时不会被目标分组盖住）
   const [activeSite, setActiveSite] = useState(null)
   // 「+ 添加」下拉：addMenu 控制展开；addKind 非空时打开对应表单
@@ -3078,37 +3079,38 @@ function Sites() {
     setDataSource(rs)
   }
 
-  /** 打开改名弹窗 */
+  /** 打开编辑弹窗（名称 + 分类） */
   const openRename = (site) => {
     setRenameSite(site)
     setRenameVal(site.customName || site.defaultName || stripGroupSuffix(site.name))
+    setRenameGroup(site.group || site.defaultGroup || '影视')
   }
 
-  /** 应用改名：customName 只存「基础名」，分类后缀由后端下发时统一拼 */
+  /**
+   * 应用改名 / 改分类：customName 只存「基础名」，分类后缀由后端下发时统一拼。
+   * 分类写入 group 字段，buildList 仅在 group≠默认归类时落库，选回默认归类会自动清掉覆盖。
+   */
   const applyRename = () => {
     if (!renameSite) return
-    const g = renameSite.group || '影视'
+    const g = renameGroup || renameSite.defaultGroup || '影视'
     const val = stripGroupSuffix(renameVal).slice(0, 24).trim()
     const base = val || renameSite.defaultName || stripGroupSuffix(renameSite.name)
     setDataSource(prev => prev.map(x => x.key === renameSite.key
-      ? {...x, customName: val, name: `${base} [${g}]`}
+      ? {...x, customName: val, group: g, name: `${base} [${g}]`}
       : x))
     touchedRef.current = true
     setRenameSite(null)
-    message.success('名称已修改，自动保存中')
+    message.success('已保存，站源列表自动更新中')
   }
 
-  /** 恢复后端默认名 */
+  /** 恢复后端默认名 + 默认分类 */
   const resetRename = () => {
     if (!renameSite) return
-    const g = renameSite.group || '影视'
+    const g = renameSite.defaultGroup || '影视'
     const base = renameSite.defaultName || stripGroupSuffix(renameSite.name)
-    setDataSource(prev => prev.map(x => x.key === renameSite.key
-      ? {...x, customName: '', name: `${base} [${g}]`}
-      : x))
-    touchedRef.current = true
-    setRenameSite(null)
-    message.success('已恢复默认名称，自动保存中')
+    setRenameVal('')
+    setRenameGroup(g)
+    message.success('已填回默认值，点确定生效')
   }
 
   /**
@@ -3711,7 +3713,7 @@ function Sites() {
       })()}
       <Modal
         open={!!renameSite}
-        title="自定义站源名称"
+        title="编辑站源（名称 / 分类）"
         onCancel={() => setRenameSite(null)}
         onOk={applyRename}
         okText="确定"
@@ -3719,18 +3721,31 @@ function Sites() {
         destroyOnHidden
       >
         <div className="rename-tip">
-          客户端的显示格式是「名称 [分类]」，分类会按当前归类自动拼接，这里只填名称部分。
+          客户端显示格式是「名称 [分类]」。名称可自定义；分类随时可改，改完站源会立即移到对应分类区块，不必再拖拽。
         </div>
-        <Input
-          value={renameVal}
-          maxLength={24}
-          showCount
-          placeholder={renameSite ? (renameSite.defaultName || '站源名称') : '站源名称'}
-          onChange={(e) => setRenameVal(e.target.value)}
-          onPressEnter={applyRename}
-        />
+        <div className="rename-field">
+          <span className="rename-label">名称</span>
+          <Input
+            value={renameVal}
+            maxLength={24}
+            showCount
+            placeholder={renameSite ? (renameSite.defaultName || '站源名称') : '站源名称'}
+            onChange={(e) => setRenameVal(e.target.value)}
+            onPressEnter={applyRename}
+          />
+        </div>
+        <div className="rename-field">
+          <span className="rename-label">分类</span>
+          <Select
+            value={renameGroup || undefined}
+            style={{width: '100%'}}
+            onChange={(v) => setRenameGroup(v)}
+            options={SOURCE_GROUPS.map(g => ({value: g, label: g}))}
+            placeholder="选择分类"
+          />
+        </div>
         <div className="rename-foot">
-          <span>当前的默认名：{renameSite?.defaultName || '—'}</span>
+          <span>默认：{renameSite?.defaultName || '—'} · {renameSite?.defaultGroup || '影视'}</span>
           <button className="rename-reset" onClick={resetRename}>恢复默认</button>
         </div>
       </Modal>
