@@ -3737,13 +3737,14 @@ function Sites() {
         </div>
         <div className="rename-field">
           <span className="rename-label">分类</span>
-          <Select
-            value={renameGroup || undefined}
-            style={{width: '100%'}}
-            onChange={(v) => setRenameGroup(v)}
-            options={SOURCE_GROUPS.map(g => ({value: g, label: g}))}
-            placeholder="选择分类"
-          />
+          {/* 用原生 select：antd Select 的下拉渲染到 body，在 Arcane webview 里会被 Modal 层级/滚动容器裁剪而点不开 */}
+          <select
+            className="rename-select"
+            value={renameGroup || ''}
+            onChange={(e) => setRenameGroup(e.target.value)}
+          >
+            {SOURCE_GROUPS.map(g => <option key={g} value={g}>{g}</option>)}
+          </select>
         </div>
         <div className="rename-foot">
           <span>默认：{renameSite?.defaultName || '—'} · {renameSite?.defaultGroup || '影视'}</span>

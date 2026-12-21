@@ -1232,7 +1232,19 @@ body[data-color-scheme="aurora"]::before {
   gap: 10px;
   margin-bottom: 12px;
   .rename-label { flex: 0 0 34px; font-size: 12.5px; color: var(--theme-muted); }
-  .ant-input-affix-wrapper, .ant-select { flex: 1 1 auto; min-width: 0; }
+  .ant-input-affix-wrapper, .ant-select, .rename-select { flex: 1 1 auto; min-width: 0; }
+  /* 原生 select：避开 antd 下拉在 webview 里被裁剪的问题，样式对齐 Input */
+  .rename-select {
+    height: 32px;
+    padding: 4px 11px;
+    border: 1px solid var(--theme-border);
+    border-radius: 6px;
+    background: var(--theme-input-bg);
+    color: var(--theme-text);
+    font-size: 14px;
+    cursor: pointer;
+    &:focus { outline: none; border-color: var(--theme-accent); }
+  }
 }
 .rename-foot {
   display: flex;
