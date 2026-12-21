@@ -3845,7 +3845,7 @@ const PAN_DEFS = [
   {key: '115',        name: '115',   login: 'qr',      qr: '/website/115/qrcode',      cache: '/115/cookie',      check: '/115/check'},
   {key: '123',        name: '123',   login: 'pan123',                              check: '/pan123/check'},
   {key: 'tianyi',     name: '天翼',  login: 'account', api: '/tianyi/account',         check: '/tianyi/check'},
-  {key: 'yun',        name: '移动',  login: 'yun',     cache: '/yun/cookie',           check: '/yun/check'},
+  {key: 'yidong',     name: '移动',  login: 'yun',     cache: '/yun/cookie',           check: '/yun/check', play: true},
   {key: 'guangyapan', name: '光鸭',  login: 'qr',      qr: '/website/guangyapan/qrcode', cache: '/guangyapan/cookie', check: '/guangyapan/check', panKey: 'guangyapan'},
   {key: 'xunlei',     name: '迅雷',  login: 'xunlei',  api: '/xunlei/account',         check: '/xunlei/check'},
   {key: 'ali',        name: '阿里',  login: 'ali',     check: '/ali/check'},
@@ -3873,8 +3873,8 @@ function UcModeSetting() {
   return (
     <div className="pan-form-card compact" style={{marginTop: 12}}>
       <Alert type="info" showIcon style={{marginBottom: 10}}
-             message="UC 取链方式（仅「优夕无限」模式生效）"
-             description="免登录只对未扫码的访客生效；登录后会自动按账号取链。免转存：跳过「转存到自己网盘」直接取原画直链，若分享方禁止直链，会自动回退转存 + 转码保证能播。选「优夕原画」时这两项不生效，直接走转存 + 官方转码。"/>
+             message="UC 取链方式（「优夕无限 / 优夕极速」模式生效）"
+             description="免登录只对未扫码的访客生效；登录后会自动按账号取链。免转存：跳过「转存到自己网盘」直接取原画直链，若分享方禁止直链，会自动回退转存 + 转码保证能播。「优夕免扫」固定走游客通道（不登录、不转存），不受这两项影响；选「优夕原画」时直接走转存 + 官方转码。"/>
       <div className="uc-mode-row">
         <div className="uc-mode-text"><b>免登录</b><span>未登录时用公共通道；已扫码登录会自动改用账号</span></div>
         <Switch size="small" checked={cfg.noLoginMode} loading={busy}
@@ -3925,12 +3925,22 @@ function PanLogin({pan, onChecked}) {
   }
 }
 
+const PLAY_MODE_LABELS = {free: '免扫', infinite: '无限', raw: '原画', fast: '极速'};
+const PLAY_MODE_HINTS = {
+  free: '免扫：游客/匿名直链，不登录、不转存、不占网盘空间，直接取分享文件地址（夸克免扫已自动拉高并发）',
+  infinite: '无限：换不限速直链 + 本地分段并发代理，速度快、不写自己网盘；偶发取链失败会自动回退转码',
+  raw: '原画：不走直链接口，转存后取官方原画/转码线路，最稳但速度受账号与分享方限制',
+  fast: '极速：移动原文件直链，支持 Range 预读与拖动',
+};
+
 /**
- * 网盘播放模式（无限 / 原画）+ 分片大小 + 并发数
- * 存在后端 /pans/list 对应网盘项上（playMode / chunkKB / pool），play() 每次实时读取，改完下一集生效。
+ * 网盘播放模式（多选：免扫 / 无限 / 原画 / 极速）+ 分片大小 + 并发数
+ * 存在后端 /pans/list 对应网盘项上（playModes / chunkKB / pool），play() 每次实时读取，改完下一集生效。
+ * 选中的模式会各生成一条详情页线路，例如只选「夸克免扫」只显示「夸克免扫」，
+ * 同时选「夸克免扫 + 夸克无限」则两条都显示。
  */
 function PanPlaySetting({panKey, panName}) {
-  const [cfg, setCfg] = useState({playMode: 'infinite', chunkKB: 1024, pool: 10});
+  const [cfg, setCfg] = useState({modes: ['infinite'], options: ['infinite', 'raw'], chunkKB: 1024, pool: 10});
   const [draft, setDraft] = useState({chunkKB: 1024, pool: 10});
   const [busy, setBusy] = useState(false);
   const name = panName || '网盘';
@@ -3964,44 +3974,63 @@ function PanPlaySetting({panKey, panName}) {
     if (v && v !== cfg[key]) save({[key]: v});
     else setDraft({chunkKB: cfg.chunkKB, pool: cfg.pool});
   };
-  const infinite = cfg.playMode !== 'raw';
+  const modes = Array.isArray(cfg.modes) && cfg.modes.length ? cfg.modes : ['infinite'];
+  const options = Array.isArray(cfg.options) && cfg.options.length ? cfg.options : ['infinite', 'raw'];
   const rampUp = cfg.rampUp !== false;
+  const toggle = (m) => {
+    const has = modes.includes(m);
+    if (has && modes.length <= 1) {
+      message.warning('至少保留一种播放模式');
+      return;
+    }
+    const next = has ? modes.filter(x => x !== m) : [...modes, m];
+    save({modes: next});
+  };
+  const lineNames = modes.map(m => `${name}${PLAY_MODE_LABELS[m] || m}`).join('、');
+  const useChunk = panKey !== 'yidong';
   return (
     <div className="pan-play-setting">
       <div className="pps-row">
-        <span className="pps-label">播放模式：</span>
+        <span className="pps-label">播放模式（可多选）：</span>
         <div className="pps-modes">
-          <button className={`pps-mode ${infinite ? 'active' : ''}`} disabled={busy}
-                  onClick={() => !infinite && save({playMode: 'infinite'})}>{name}无限</button>
-          <button className={`pps-mode ${!infinite ? 'active' : ''}`} disabled={busy}
-                  onClick={() => infinite && save({playMode: 'raw'})}>{name}原画</button>
+          {options.map(m => (
+            <button key={m}
+                    className={`pps-mode ${modes.includes(m) ? 'active' : ''} ${m === 'free' ? 'free' : ''}`}
+                    disabled={busy}
+                    onClick={() => toggle(m)}>
+              {name}{PLAY_MODE_LABELS[m] || m}
+            </button>
+          ))}
         </div>
       </div>
       <div className="pps-hint">
-        {infinite
-          ? '无限：换不限速直链 + 本地分段并发代理，速度快、不写自己网盘；偶发取链失败会自动回退转码。'
-          : '原画：不走直链接口，转存后取官方原画/转码线路，最稳但速度受账号与分享方限制。'}
+        <div>详情页线路：{lineNames}（选中的模式各显示一条，可单选可多选）</div>
+        {modes.map(m => <div key={m}>· {PLAY_MODE_HINTS[m]}</div>)}
       </div>
-      <div className="pps-row">
-        <span className="pps-label">分片大小(KB)：</span>
-        <InputNumber min={16} max={10240} step={64} size="small" value={draft.chunkKB}
-                     onChange={v => setDraft(d => ({...d, chunkKB: v}))}
-                     onBlur={() => commitNum('chunkKB')}
-                     onPressEnter={() => commitNum('chunkKB')}/>
-        <span className="pps-label">并发数：</span>
-        <InputNumber min={1} max={64} size="small" value={draft.pool}
-                     onChange={v => setDraft(d => ({...d, pool: v}))}
-                     onBlur={() => commitNum('pool')}
-                     onPressEnter={() => commitNum('pool')}/>
-      </div>
-      <div className="pps-row">
-        <span className="pps-label">起播预热：</span>
-        <Switch size="small" checked={rampUp} disabled={busy}
-                onChange={v => save({rampUp: v})}/>
-        <span className="pps-hint" style={{marginLeft: 8}}>
-          {rampUp ? '先发 256~512KB 小片抢首帧，4MB 后升到正常分片，起播更快' : '全程使用固定分片大小'}
-        </span>
-      </div>
+      {useChunk && (
+        <>
+          <div className="pps-row">
+            <span className="pps-label">分片大小(KB)：</span>
+            <InputNumber min={16} max={10240} step={64} size="small" value={draft.chunkKB}
+                         onChange={v => setDraft(d => ({...d, chunkKB: v}))}
+                         onBlur={() => commitNum('chunkKB')}
+                         onPressEnter={() => commitNum('chunkKB')}/>
+            <span className="pps-label">并发数：</span>
+            <InputNumber min={1} max={64} size="small" value={draft.pool}
+                         onChange={v => setDraft(d => ({...d, pool: v}))}
+                         onBlur={() => commitNum('pool')}
+                         onPressEnter={() => commitNum('pool')}/>
+          </div>
+          <div className="pps-row">
+            <span className="pps-label">起播预热：</span>
+            <Switch size="small" checked={rampUp} disabled={busy}
+                    onChange={v => save({rampUp: v})}/>
+            <span className="pps-hint" style={{marginLeft: 8}}>
+              {rampUp ? '先发 256~512KB 小片抢首帧，4MB 后升到正常分片，起播更快' : '全程使用固定分片大小'}
+            </span>
+          </div>
+        </>
+      )}
     </div>
   )
 }

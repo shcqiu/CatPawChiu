@@ -408,6 +408,95 @@ class YunDrive {
     }
 
     /**
+     * 免扫（2026-12-21，对齐免扫4K 的 YidongDrive）：
+     * 匿名 getContentInfoFromOutLink 取高码率播放地址（不登录、不转存），
+     * 优先 presentHURL（最高码率），m3u8 主清单再选 RESOLUTION 最大的子清单。
+     */
+    async getSharePlayByGuest(contentId, linkID) {
+        let data = {
+            "getContentInfoFromOutLinkReq": {
+                "contentId": contentId,
+                "linkID": linkID,
+                "account": ""
+            },
+            "commonAccountInfo": {
+                "account": "",
+                "accountType": 1
+            }
+        };
+        let resp = await axios.post(this.baseUrl + 'getContentInfoFromOutLink', data, {
+            proxy: false,
+            timeout: REQUEST_TIMEOUT,
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                'Accept': 'application/json, text/plain, */*',
+                'Accept-Encoding': 'gzip, deflate, br, zstd',
+                'Content-Type': 'application/json'
+            }
+        }).catch((error) => {
+            console.warn('[Yun] 免扫取链失败:', error?.message || error);
+            return null;
+        });
+        const ci = resp?.status === 200 ? resp.data?.data?.contentInfo : null;
+        if (!ci) return '';
+        const url = ci.presentHURL || ci.presentURL || ci.presentLURL || ci.cdnDownLoadUrl || '';
+        if (!url) return '';
+        return await this.forceHq(url);
+    }
+
+    /**
+     * 移动云盘 m3u8 主清单选最高码率子清单（对齐免扫4K 的 _force_hq）。
+     * 子清单是相对路径且不带 query 时，把主清单的时效 sign query 拼回去。
+     */
+    async forceHq(url) {
+        const u = String(url || '');
+        if (!/\.m3u8/i.test(u)) return u;
+        let txt = '';
+        try {
+            const r = await axios.get(u, {
+                proxy: false,
+                timeout: 15000,
+                responseType: 'text',
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                    'Referer': 'https://yun.139.com/',
+                },
+            });
+            txt = String(r.data || '');
+        } catch (error) {
+            console.warn('[Yun] 读取 m3u8 主清单失败，直接使用原地址:', error?.message || error);
+            return u;
+        }
+        if (!txt.includes('#EXT-X-STREAM-INF')) return u;
+        const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        let best = '';
+        let bestArea = -1;
+        for (let i = 0; i < lines.length; i += 1) {
+            const l = lines[i];
+            if (!l.startsWith('#EXT-X-STREAM-INF')) continue;
+            const mres = /RESOLUTION=(\d+)x(\d+)/.exec(l);
+            const next = lines[i + 1];
+            if (!next || next.startsWith('#')) continue;
+            const area = mres ? Number(mres[1]) * Number(mres[2]) : 0;
+            if (area > bestArea) {
+                bestArea = area;
+                best = next;
+            }
+        }
+        if (!best) return u;
+        let child = '';
+        try {
+            child = new URL(best, u).toString();
+        } catch (_) {
+            child = best;
+        }
+        if (!best.includes('?') && u.includes('?')) {
+            child += '?' + u.split('?')[1];
+        }
+        return child;
+    }
+
+    /**
      * 登录态专用：dlFromOutLinkV3 换原文件直链 redrUrl（支持 Range，播放器可预读/拖动）。
      * 无登录态或没给 path 时直接返回空，由调用方回落。
      */

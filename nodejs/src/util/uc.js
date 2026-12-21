@@ -588,6 +588,12 @@ export async function proxy(inReq, outResp) {
         const ids = fileId.split('*');
         const flag = inReq.params.flag;
         const mode = ucMode();
+        // 免扫线路：flag=free 时强制游客通道（不登录、不转存、不带 Cookie）
+        if (flag == 'free') {
+            mode.infinite = true;
+            mode.noLogin = true;
+            mode.noSave = true;
+        }
         // 转码需要「转存后自己的文件」，只有登录用户可用；直链被防盗链拒绝时播放端会回退到这里
         if (what == 'trans') {
             if (!mode.loggedIn) {
@@ -658,11 +664,13 @@ export async function play(inReq, outResp) {
     const ids = id.split('*');
     await initUC(inReq)
     if (flag.startsWith(getPanName('uc'))) {
-        // 线路名带「原画 / 极速 / 无限」时强制选模式：
-        // 极速=免登录公共通道，原画(无限)=账号通道直链，原画=转存转码
+        // 线路名带「免扫 / 原画 / 极速 / 无限」时强制选模式：
+        // 免扫=游客公共通道（不登录、不转存），极速=免登录公共通道，原画(无限)=账号通道直链，原画=转存转码
+        const isFree = /免扫/.test(flag);
         const forced = playModeForFlag(flag, 'uc');
         const mode = {...ucMode(), infinite: forced.infinite};
-        if (/极速/.test(flag)) { mode.noLogin = true; mode.noSave = true; }
+        if (isFree) { mode.infinite = true; mode.noLogin = true; mode.noSave = true; }
+        else if (/极速/.test(flag)) { mode.noLogin = true; mode.noSave = true; }
         else if (/无限/.test(flag)) { mode.noLogin = false; mode.noSave = true; }
         else if (/原画/.test(flag)) { mode.infinite = false; }
         const proxyUrl = inReq.server.address().url + inReq.server.prefix + '/proxy/uc';
@@ -674,7 +682,8 @@ export async function play(inReq, outResp) {
             try {
                 direct = await directDownload(ids[0], ids[1], ids[2], ids[3], true);
             } catch (_) {}
-            if (!direct?.download_url) {
+            // 免扫只走游客通道：失败直接报错，不回退账号直链/转存转码
+            if (!direct?.download_url && !isFree) {
                 try {
                     direct = await directDownload(ids[0], ids[1], ids[2], ids[3], false);
                 } catch (e) {
@@ -682,16 +691,19 @@ export async function play(inReq, outResp) {
                 }
             }
             if (direct?.download_url) {
-                const proxyPath = `${proxyUrl}/src/down/${ids[0]}/${encodeURIComponent(ids[1])}*${ids[2]}*${ids[3]}/.bin`;
+                const proxyPath = `${proxyUrl}/src/${isFree ? 'free' : 'down'}/${ids[0]}/${encodeURIComponent(ids[1])}*${ids[2]}*${ids[3]}/.bin`;
                 // 对齐上游源 ddt()：parse:0 + ["原画", 直链, "代理", 代理链]，原画无条件排第一。
                 // 直链请求头用 sdt()：不带 Cookie、Referer 直接给直链，避免被防盗链判成跨会话。
                 const result = {
                     parse: 0,
-                    url: [/极速/.test(flag) ? '极速' : (/无限/.test(flag) ? '原画(无限)' : '原画'), direct.download_url, '代理', proxyPath],
+                    url: [isFree ? '免扫' : (/极速/.test(flag) ? '极速' : (/无限/.test(flag) ? '原画(无限)' : '原画')), direct.download_url, '代理', proxyPath],
                     header: sdt(direct.download_url),
                 };
                 if (ids[4]) result.extra = {subt: `${proxyUrl}/src/subt/${ids[0]}/${encodeURIComponent(ids[1])}*${ids[4]}*${ids[5]}/.bin`};
                 return result;
+            }
+            if (isFree) {
+                return {parse: 0, url: [], error: '优汐免扫取链失败（分享可能已失效或禁止访客取链）'};
             }
             // 登录用户直链被拒时回退「转存 + 转码」，非会员至少能拿到可播的标清
             if (mode.loggedIn) {

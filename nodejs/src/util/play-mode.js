@@ -27,6 +27,52 @@ export const PAN_PLAY_DEFAULTS = {
 };
 
 /**
+ * 播放模式多选（2026-12-21 新增「免扫」）：
+ *   每个网盘可同时启用多条线路，详情页只展开选中的线路，播放时按线路名后缀路由。
+ *   free     免扫：游客/匿名直链，不登录、不转存（夸克/优汐/移动）
+ *   infinite 无限：登录态换不限速直链 + 本地分段并发代理
+ *   raw      原画：转存 + 官方转码线路
+ *   fast     极速：移动原文件直链（支持 Range/拖动）
+ * 顺序即详情页线路顺序。
+ */
+export const PAN_MODES = {
+    quark: ['free', 'infinite', 'raw'],
+    uc: ['free', 'infinite', 'raw'],
+    yidong: ['free', 'raw', 'fast'],
+    baidu: ['infinite', 'raw'],
+    guangyapan: ['infinite', 'raw'],
+};
+export const PAN_MODE_DEFAULT = {
+    quark: ['infinite'],
+    uc: ['infinite'],
+    yidong: ['raw', 'fast'],
+    baidu: ['infinite'],
+    guangyapan: ['infinite'],
+};
+export const PAN_MODE_LABEL = {
+    free: '免扫',
+    infinite: '无限',
+    raw: '原画',
+    fast: '极速',
+};
+
+/** 归一化某网盘已选模式：只保留该网盘允许的模式，按 PAN_MODES 顺序；缺省/非法回退默认 */
+export function normalizePlayModes(panKey, pan) {
+    const allowed = PAN_MODES[panKey] || ['infinite', 'raw'];
+    const dft = PAN_MODE_DEFAULT[panKey] || ['infinite'];
+    let raw = Array.isArray(pan?.playModes) ? pan.playModes : null;
+    if (!raw) {
+        // 旧配置兼容：只有单个 playMode（infinite/raw）
+        const legacy = String(pan?.playMode || '').toLowerCase();
+        if (legacy === 'raw' && allowed.includes('raw')) raw = ['raw'];
+        else if (legacy === 'infinite' && allowed.includes('infinite')) raw = ['infinite'];
+        else raw = dft;
+    }
+    const picked = allowed.filter((m) => raw.includes(m));
+    return picked.length ? picked : dft.slice();
+}
+
+/**
  * 起播预热（对齐上游源 Wm 的 initialChunkSize / startupChunkSize / startupBytes / startupPoolSize）
  *
  * 思路：首屏不要一上来就拉 1MB 大分片——第一片没落盘客户端就黑屏。
@@ -55,10 +101,14 @@ const clamp = (v, min, max, dft) => {
 export function panPlayMode(panKey) {
     const pan = (globalThis.Pans || []).find((x) => x?.key === panKey) || {};
     const dft = PAN_PLAY_DEFAULTS[panKey] || { chunkKB: 512, pool: 10 };
-    const mode = String(pan.playMode || '').toLowerCase();
+    const modes = normalizePlayModes(panKey, pan);
     return {
-        // 只有显式存了 raw 才关无限，老配置/新装都是无限
-        infinite: mode !== 'raw',
+        // 多选后的已启用模式；单模式字段保留给老逻辑判断
+        modes,
+        infinite: modes.includes('infinite'),
+        free: modes.includes('free'),
+        raw: modes.includes('raw'),
+        fast: modes.includes('fast'),
         chunkKB: clamp(pan.chunkKB, 16, 10240, dft.chunkKB),
         pool: clamp(pan.pool, 1, 64, dft.pool),
         // 缺省开启预热；配置端显式关掉（rampUp:false）才走老逻辑
@@ -67,12 +117,13 @@ export function panPlayMode(panKey) {
 }
 
 /**
- * 牛二式线路名会带「原画 / 极速 / 无限」，播放时按线路名强制选模式。
- * 「百度原画(无限)」同时含原画和无限，无限优先。
+ * 牛二式线路名会带「原画 / 极速 / 无限 / 免扫」，播放时按线路名强制选模式。
+ * 「百度原画(无限)」同时含原画和无限，无限优先；「免扫」优先于无限/原画。
  */
 export function playModeForFlag(flag, panKey) {
     const m = panPlayMode(panKey);
     const f = String(flag || '');
+    if (/免扫/.test(f)) return {...m, free: true, infinite: false};
     if (/无限|极速/.test(f)) return {...m, infinite: true};
     if (/原画/.test(f)) return {...m, infinite: false};
     return m;
@@ -86,8 +137,10 @@ export function chunkOption(panKey, extra) {
     return Object.assign(opt, extra);
 }
 
-/** 当前模式对应的线路名，客户端只认「名称 + 地址」扁平结构 */
+/** 当前主模式对应的线路名（单选场景兼容用），客户端只认「名称 + 地址」扁平结构 */
 export function playLabel(panKey) {
     const name = (globalThis.getPanName?.(panKey)) || '';
-    return `${name}${panPlayMode(panKey).infinite ? '无限' : '原画'}`;
+    const m = panPlayMode(panKey);
+    const suffix = m.infinite ? '无限' : (m.free ? '免扫' : (m.raw ? '原画' : '无限'));
+    return `${name}${suffix}`;
 }

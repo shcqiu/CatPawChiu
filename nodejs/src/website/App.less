@@ -1285,7 +1285,7 @@ body[data-color-scheme="aurora"]::before {
   border-top: 1px dashed var(--theme-border);
   .pps-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
   .pps-label { font-size: 13px; color: var(--theme-text); font-weight: 500; }
-  .pps-modes { display: flex; gap: 8px; }
+  .pps-modes { display: flex; gap: 8px; flex-wrap: wrap; }
   .pps-mode {
     padding: 6px 16px;
     border: 1px solid var(--theme-border);
@@ -1301,6 +1301,8 @@ body[data-color-scheme="aurora"]::before {
       border-color: transparent;
       box-shadow: 0 2px 8px rgba(var(--app-primary-rgb), 0.3);
     }
+    &.free { border-style: dashed; }
+    &.free.active { border-style: solid; }
     &:disabled { cursor: default; opacity: 0.6; }
   }
   .pps-hint {

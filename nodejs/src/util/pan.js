@@ -11,7 +11,7 @@ import {videosHandle} from "./utils.js";
 import * as Gy from './guangyapan-share.js';
 import {is115Link, is123Link, isAliLink, isBaiduLink, isQuarkLink, isTyLink, isUcLink, isYdLink} from "./linkDetect.js";
 import {settledLimit} from './limit.js';
-import {panPlayMode} from './play-mode.js';
+import {panPlayMode, PAN_MODE_LABEL} from './play-mode.js';
 
 // getPanName 由 src/index.js 在启动时挂到 globalThis；独立实例/测试环境未注入时给个同步兜底，
 // 避免裸调用 ReferenceError（线上仍优先用注入的中文显示名）。
@@ -52,20 +52,24 @@ export async function init(inReq, _outResp) {
 const PAN_DETAIL_CONCURRENCY = 4;
 
 /**
- * 网盘线路名：每个网盘只保留一条最优线路（2026-12-19 按用户要求精简）。
- * 之前一个分享会展开「原画 / 极速 / 无限」多条，详情页线路列表太长；
- * 现在每家只留一条：百度/夸克/UC 跟随配置中心播放模式，选无限显示无限、选原画显示原画。
- * 后缀语义不变，playModeForFlag 仍按「无限/原画」强制选解析通道：
- *   - `${n}无限` 含「无限」→ infinite 通道（原 `${n}原画(无限)`）
- *   - `${n}原画` 含「原画」→ 原画通道
- * 前缀 n 是网盘配置名（百度/夸克/优汐…），flagIs 用它判断网盘类型，保持不变。
+ * 网盘线路名：跟随配置中心「播放模式」多选（2026-12-21 起支持多选 + 免扫）。
+ * 每个网盘可同时启用多条线路，这里按选中模式逐个生成线路名，详情页只展示选中的：
+ *   - `${n}免扫`  → 游客/匿名直链（不登录、不转存）
+ *   - `${n}无限`  → 登录态不限速直链 + 本地分段并发代理
+ *   - `${n}原画`  → 转存 + 官方转码线路
+ *   - `${n}极速`  → 移动原文件直链
+ * 顺序与 PAN_MODES 一致。前缀 n 是网盘配置名（百度/夸克/优汐…），flagIs 用它判断网盘类型。
  */
-const playModeLabel = (key, n) => `${n}${panPlayMode(key).infinite ? '无限' : '原画'}`;
+const lineLabels = (key, n) => {
+    const modes = panPlayMode(key).modes || [];
+    const out = modes.map((m) => `${n}${PAN_MODE_LABEL[m] || ''}`).filter(Boolean);
+    return out.length ? out : [n];
+};
 const PAN_LINE_VARIANTS = {
-    baidu: (n) => [playModeLabel('baidu', n)],
-    quark: (n) => [playModeLabel('quark', n)],
-    uc: (n) => [playModeLabel('uc', n)],
-    yidong: (n) => [`${n}原画`, `${n}极速`],
+    baidu: (n) => lineLabels('baidu', n),
+    quark: (n) => lineLabels('quark', n),
+    uc: (n) => lineLabels('uc', n),
+    yidong: (n) => lineLabels('yidong', n),
 };
 function lineVariants(key, name) {
     const make = PAN_LINE_VARIANTS[key];
@@ -240,20 +244,27 @@ export async function play(inReq, _outResp) {
         await initYun(inReq);
         // vod_id 形如 contentId*linkID*path*coType*suffix，path/coType/suffix 是 dlFromOutLinkV3 取原画直链必需的字段
         const [contentId, linkID, path = '', coType = '', suffix = ''] = id.split('*');
+        const isFree = /免扫/.test(flag);
         // 牛二式线路：移动原画=官方转码，移动极速=原文件直链
         const forceOriginal = /原画/.test(flag) && !/极速/.test(flag);
         // ISO 原文件客户端播不了，本项目没做 ISO 本地流，ISO 仍走官方转码
         const isIso = String(suffix).toLowerCase() === 'iso';
         const useTranscode = forceOriginal || isIso;
-        const url = useTranscode
-            ? await Yun.getSharePlayByContentInfo(contentId, linkID)
-            : await Yun.getSharePlay(contentId, linkID, path);
+        let url = '';
+        if (isFree) {
+            // 免扫：匿名游客通道，不带 Authorization 取高码率播放地址
+            url = await Yun.getSharePlayByGuest(contentId, linkID);
+        } else {
+            url = useTranscode
+                ? await Yun.getSharePlayByContentInfo(contentId, linkID)
+                : await Yun.getSharePlay(contentId, linkID, path);
+        }
         if (!url) {
-            return {parse: 0, url: [], error: '移动网盘未返回可用播放地址'};
+            return {parse: 0, url: [], error: isFree ? '移动免扫取链失败（分享可能已失效）' : '移动网盘未返回可用播放地址'};
         }
         return {
             parse: 0,
-            url: [useTranscode ? '原画' : '极速', url],
+            url: [isFree ? '免扫' : (useTranscode ? '原画' : '极速'), url],
         }
     } else if (await flagIs(flag, '123')) {
         await initPan123Cloud(inReq)
