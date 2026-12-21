@@ -4300,7 +4300,7 @@ function SiteAccounts() {
 
   return (
     <div className="pan-manager site-accounts">
-      <div className="pm-header">
+      <div className="pm-header pm-header-stacked">
         <h2>站源账号</h2>
         <span className="sa-tip">需要登录才有内容的站源，登录入口都在这里</span>
       </div>
@@ -4468,7 +4468,7 @@ function AccountCfgList({keys, title, tip, embedded = false}) {
   if (embedded) return rows
   return (
     <div className="pan-manager site-accounts">
-      <div className="pm-header">
+      <div className="pm-header pm-header-stacked">
         <h2>{title}</h2>
         <span className="sa-tip">{tip}</span>
       </div>

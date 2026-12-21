@@ -2976,3 +2976,79 @@ body[data-color-scheme="cream"]::before {
     border-radius: 8px !important;
   }
 }
+
+/* ============================================================
+   手机端配置中心对齐优化（2026-12-21）
+   1) pm-header 标题+说明在窄屏被 space-between 挤成「标题竖排两行 / 说明挤右侧」，
+      改为上下堆叠：标题独占一行不换行，说明另起一行左对齐。
+   2) 展开箭头：hover/active 态和常态外观不一致（一个橙色方块的方箭头，
+      其它是灰色小三角）→ 统一成同一套有边框底的方按钮，只靠旋转表达展开。
+   3) 网盘行右侧按钮组（刷新/开关/箭头）尺寸统一、纵向对齐成一列。
+   4) 站源行右侧图标组（⚡✎⚙/开关）数量不同导致参差 → 图标区等宽、开关固定最右。
+   ============================================================ */
+@media (max-width: 760px) {
+  /* ---- 1. 页头标题 + 说明：上下堆叠，标题不换行（只针对带说明文字的页头，
+         「网盘管理」那种标题+保存按钮的页头保持 row，不受影响） ---- */
+  .pm-header-stacked {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 6px;
+    margin: 2px 2px 14px !important;
+  }
+  .pm-header-stacked h2 {
+    white-space: nowrap !important;
+    font-size: 18px !important;
+    line-height: 1.4 !important;
+  }
+  .pm-header-stacked .sa-tip {
+    white-space: normal !important;
+    line-height: 1.6 !important;
+    font-size: 11.5px !important;
+  }
+
+  /* ---- 2. 展开箭头：常态与 hover/active 同一套外观，统一 size ---- */
+  .pan-toggle,
+  .pan-toggle.open,
+  .pan-toggle:hover {
+    width: 36px !important;
+    height: 36px !important;
+    background: var(--theme-input-bg) !important;
+    border: 1px solid var(--theme-border) !important;
+    border-radius: 8px !important;
+    color: var(--theme-accent) !important;
+    opacity: 1 !important;
+  }
+  .pan-toggle .chevron { width: 14px; height: 14px; }
+
+  /* ---- 3. 网盘行右侧按钮组：三者同高、同底色、纵向对齐 ---- */
+  .pan-actions {
+    align-items: center !important;
+    gap: 8px !important;
+  }
+  .pan-actions .ant-switch {
+    margin: 0 !important;
+    flex-shrink: 0;
+  }
+  /* 网盘行：右侧按钮组与名称垂直居中对齐；标签保留 padding-left 以对齐名称（跳过手柄宽度） */
+  .pan-row-head { align-items: center !important; }
+
+  /* ---- 4. 站源行右侧图标组：图标等宽、整组右对齐，开关固定在最右 ---- */
+  .site-manager .site-row .site-ops {
+    justify-content: flex-end !important;
+    gap: 0 !important;
+    padding-left: 6px !important;
+  }
+  .site-manager .site-row .site-ops .site-test,
+  .site-manager .site-row .site-ops .site-edit {
+    width: 30px !important;
+    height: 30px !important;
+    flex: 0 0 30px !important;
+  }
+  .site-manager .site-row .site-ops .ant-switch {
+    margin: 0 0 0 4px !important;
+    flex-shrink: 0;
+  }
+  /* 站源行：左侧序号/手柄/名称 与右侧信息组垂直居中对齐 */
+  .site-manager .site-row { align-items: center !important; }
+  .site-manager .site-row .site-side { align-items: center !important; }
+}
