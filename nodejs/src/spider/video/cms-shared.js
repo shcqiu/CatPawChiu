@@ -26,6 +26,16 @@ const FLAVORS = {
 const SAFE_ADDR_TTL = 5 * 60 * 1000;
 const safeAddrCache = new Map();
 
+/**
+ * CMS/T4 的网络出口：部分采集站对国内直连 / 系统代理会 RST，只有本机 Karing 混合端口可达
+ * （与橙果/瓜子等源同一现象）。这里按「地址」记忆可用出口——直连优先，失败再轮换 Karing 端口，
+ * 成功后缓存复用，避免每个请求都重新探测；出口失效时下次请求自动重探。
+ */
+const PROXY_CANDIDATES = [3066, 3057, 3065, 3067, 7890, 10809]
+    .map((port) => ({host: '127.0.0.1', port, protocol: 'http'}));
+const PROXY_TTL = 10 * 60 * 1000;
+const proxyByAddr = new Map(); // address -> {proxy, at}
+
 const EMPTY = {
     home: () => ({class: [], filters: {}, list: []}),
     category: () => ({page: 1, pagecount: 1, limit: 20, total: 0, list: []}),
@@ -41,11 +51,10 @@ export function createCmsSpider(name, address, flavor) {
     const api = axios.create({
         baseURL: address,
         timeout: TIMEOUT_NORMAL,
-        proxy: false,
     })
 
     // 地址来自用户配置；与自定义源保持同一套 SSRF 策略（私网/环回按环境策略放行）
-    async function checkedGet(params) {
+    async function assertAddress() {
         const now = Date.now();
         const at = safeAddrCache.get(address);
         if (!at || now - at > SAFE_ADDR_TTL) {
@@ -55,7 +64,42 @@ export function createCmsSpider(name, address, flavor) {
                 safeAddrCache.delete(safeAddrCache.keys().next().value);
             }
         }
-        return api.get('', {params})
+    }
+
+    /** 取该地址记忆的出口；没有或过期则默认直连 */
+    function cachedProxy() {
+        const rec = proxyByAddr.get(address);
+        if (rec && Date.now() - rec.at < PROXY_TTL) return rec.proxy;
+        return false;
+    }
+
+    /**
+     * 发请求并按需轮换出口：用当前出口请求，失败（网络层错误或 5xx/空响应）就换下一个出口重试，
+     * 直到拿到有效数据或试完一圈。成功的出口写回缓存，后续请求直接复用。
+     */
+    async function checkedGet(params) {
+        await assertAddress();
+        const candidates = [false, ...PROXY_CANDIDATES];
+        let proxy = cachedProxy();
+        // 从记忆的出口开始，最多试完所有候选
+        const start = candidates.indexOf(proxy);
+        for (let i = 0; i < candidates.length; i++) {
+            try {
+                const resp = await api.get('', {params, proxy, timeout: TIMEOUT_NORMAL, validateStatus: () => true});
+                if (resp.status === 200 && resp.data && typeof resp.data === 'object') {
+                    if (proxyByAddr.get(address)?.proxy !== proxy) {
+                        proxyByAddr.set(address, {proxy, at: Date.now()});
+                        if (proxyByAddr.size > 512) proxyByAddr.delete(proxyByAddr.keys().next().value);
+                    }
+                    return resp;
+                }
+            } catch (_) { /* 换下一个出口 */ }
+            const idx = candidates.indexOf(proxy);
+            proxy = candidates[(idx + 1) % candidates.length];
+            if (proxy === candidates[start]) break; // 转了一圈回到起点，放弃
+        }
+        // 全部出口失败：用最后一次的出口再发一次，让上层看到真实错误
+        return api.get('', {params, proxy});
     }
 
     function init() {
