@@ -6,13 +6,35 @@
  *   详情 /series/details/{id}.html   og:image + data-ep="N"
  *   播放 /play/{id}/{ep}.m3u8        直链
  *
- * 注意：主站 hddj.tv 在部分网络环境会连接重置。请求失败时统一返回空列表，
- * 不抛 5xx（沿用本项目站源异常降级约定）。
+ * 注意：主站 hddj.tv 已失效（DNS 被污染到 198.20.0.x 黑洞段，TLS 握手失败）。
+ * 2026-12-22 按官方 GitLab 维护的备用地址列表接入多域名自动切换：
+ * 主站失败时依次尝试备用，探测成功的域名会被记住优先使用。
+ * 请求必须 proxy:false（绕开系统代理）+ Accept-Encoding:identity（避免 Brotli 解压中断）。
+ * 全部失败时统一返回空列表，不抛 5xx（沿用本项目站源异常降级约定）。
  */
 import axios from 'axios';
 import {TIMEOUT_NORMAL} from '../../util/timeouts.js';
 
-const BASE = 'https://hddj.tv';
+// 官方备用地址（https://gitlab.com/aidj/hd，2026-12-19 更新）。已实测可用：
+// aihddj.net / aihdshort.com / aihdsp.com / aihdsp.net / hddj2.cc / hddj3.cc / hddj3.net
+// / hddj4.cc / hdshort.cc / hdshort.net / hdshort.tv / huangdoudj.net / hddoudj.com
+const BASES = [
+    'https://aihddj.net',
+    'https://aihdshort.com',
+    'https://hddj2.cc',
+    'https://hddj3.cc',
+    'https://hddj3.net',
+    'https://hddj4.cc',
+    'https://hdshort.cc',
+    'https://hdshort.net',
+    'https://hdshort.tv',
+    'https://huangdoudj.net',
+    'https://hddoudj.com',
+    'https://aihdsp.com',
+    'https://aihdsp.net',
+    'https://hddj.tv', // 主站兜底（当前失效，保留以便日后恢复）
+];
+let preferredBase = '';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 const CATS = [
@@ -31,23 +53,71 @@ const CAT_MAP = Object.fromEntries(CATS.map((c) => [c.t, c]));
 
 const text = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 const num = (v, d = 1) => Math.max(1, Number.parseInt(v, 10) || d);
+const curBase = () => preferredBase || BASES[0];
+
+/** /cdn-img/<base64> 解码为原始 CDN 图片地址（比走备用域名中转更快） */
+function decodeCdnImg(u) {
+    const s = text(u);
+    const m = s.match(/(?:^|\/)cdn-img\/([a-zA-Z0-9+/=_-]+)(?:\.[a-zA-Z0-9]+)?(?:\?|$)/i);
+    if (!m || typeof Buffer === 'undefined') return '';
+    try {
+        const raw = Buffer.from(m[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+        return /^https?:\/\//i.test(raw) ? raw : '';
+    } catch {
+        return '';
+    }
+}
+
 const abs = (u) => {
     const s = text(u);
     if (!s) return '';
-    if (/^https?:\/\//i.test(s)) return s;
+    const decoded = decodeCdnImg(s);
+    if (decoded) return decoded;
+    if (/^https?:\/\//i.test(s)) {
+        // 详情页可能仍写死失效主站，统一换到当前探活成功的域名
+        return s.replace(/^https?:\/\/(?:www\.|m\.)?hddj\.tv(?=[\/:]|$)/i, curBase());
+    }
     if (s.startsWith('//')) return 'https:' + s;
-    return s.startsWith('/') ? BASE + s : BASE + '/' + s;
+    return s.startsWith('/') ? curBase() + s : curBase() + '/' + s;
 };
 
+/** 候选域名：记住的可用地址优先，其后按顺序 */
+function orderedBases() {
+    const out = [];
+    if (preferredBase) out.push(preferredBase);
+    for (const b of BASES) if (!out.includes(b)) out.push(b);
+    return out;
+}
+
 async function getHtml(path) {
-    const url = /^https?:\/\//i.test(path) ? path : BASE + (path.startsWith('/') ? path : '/' + path);
-    const resp = await axios.get(url, {
-        headers: {'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8', 'Accept-Language': 'zh-CN,zh;q=0.9', Referer: BASE + '/', Origin: BASE},
-        timeout: TIMEOUT_NORMAL,
-        validateStatus: () => true,
-    });
-    if (resp.status < 200 || resp.status >= 300) throw new Error(`HTTP ${resp.status}`);
-    return String(resp.data || '');
+    let lastErr = null;
+    for (const base of orderedBases()) {
+        const url = /^https?:\/\//i.test(path) ? path : base + (path.startsWith('/') ? path : '/' + path);
+        try {
+            const resp = await axios.get(url, {
+                headers: {
+                    'User-Agent': UA,
+                    Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+                    'Accept-Language': 'zh-CN,zh;q=0.9',
+                    'Accept-Encoding': 'identity', // 站点 Brotli 响应在 axios 下会解压中断
+                    Referer: base + '/',
+                    Origin: base,
+                },
+                timeout: TIMEOUT_NORMAL,
+                proxy: false, // 绕开系统代理，否则 ECONNRESET
+                validateStatus: () => true,
+            });
+            if (resp.status < 200 || resp.status >= 300) { lastErr = new Error(`HTTP ${resp.status}`); continue; }
+            const html = String(resp.data || '');
+            if (!html) { lastErr = new Error('empty body'); continue; }
+            if (preferredBase !== base) preferredBase = base; // 探活成功，记住
+            return html;
+        } catch (e) {
+            lastErr = e;
+            console.warn('[huangdou] 域名失败，尝试下一个:', base, e?.message || e);
+        }
+    }
+    throw lastErr || new Error('所有域名均不可用');
 }
 
 function parseCards(html) {
@@ -171,7 +241,8 @@ async function play(inReq) {
     const id = parts[0];
     const ep = num(parts[1]);
     if (!id) return {parse: 0, url: '', header: {}};
-    return {parse: 0, url: `${BASE}/play/${encodeURIComponent(id)}/${ep}.m3u8`, header: {'User-Agent': UA, Referer: BASE + '/', Origin: BASE}};
+    const base = curBase();
+    return {parse: 0, url: `${base}/play/${encodeURIComponent(id)}/${ep}.m3u8`, header: {'User-Agent': UA, Referer: base + '/', Origin: base}};
 }
 
 async function search(inReq) {
