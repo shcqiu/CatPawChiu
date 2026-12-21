@@ -11,6 +11,7 @@ import {videosHandle} from "./utils.js";
 import * as Gy from './guangyapan-share.js';
 import {is115Link, is123Link, isAliLink, isBaiduLink, isQuarkLink, isTyLink, isUcLink, isYdLink} from "./linkDetect.js";
 import {settledLimit} from './limit.js';
+import {panPlayMode} from './play-mode.js';
 
 // getPanName 由 src/index.js 在启动时挂到 globalThis；独立实例/测试环境未注入时给个同步兜底，
 // 避免裸调用 ReferenceError（线上仍优先用注入的中文显示名）。
@@ -53,7 +54,7 @@ const PAN_DETAIL_CONCURRENCY = 4;
 /**
  * 网盘线路名：每个网盘只保留一条最优线路（2026-12-19 按用户要求精简）。
  * 之前一个分享会展开「原画 / 极速 / 无限」多条，详情页线路列表太长；
- * 现在每家只留一条：百度=无限速、夸克=原画、UC/优汐=无限速。
+ * 现在每家只留一条：百度=无限速、夸克跟随配置中心播放模式、UC/优汐=无限速。
  * 后缀语义不变，playModeForFlag 仍按「无限/原画」强制选解析通道：
  *   - `${n}无限` 含「无限」→ infinite 通道（原 `${n}原画(无限)`）
  *   - `${n}原画` 含「原画」→ 原画通道
@@ -61,7 +62,8 @@ const PAN_DETAIL_CONCURRENCY = 4;
  */
 const PAN_LINE_VARIANTS = {
     baidu: (n) => [`${n}无限`],
-    quark: (n) => [`${n}原画`],
+    // 夸克跟随配置中心：无限→夸克无限，原画→夸克原画；避免配置选无限但线路名固定原画
+    quark: (n) => [panPlayMode('quark').infinite ? `${n}无限` : `${n}原画`],
     uc: (n) => [`${n}无限`],
     yidong: (n) => [`${n}原画`, `${n}极速`],
 };
