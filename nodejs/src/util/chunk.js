@@ -113,7 +113,32 @@ async function chunkStream(inReq, outResp, url, urlKey, headers, option) {
     urlKey = urlKey || CryptoJS.enc.Hex.stringify(CryptoJS.MD5(url)).toString();
     // 直链过期（401/403/412）时可传 option.refreshUrl 重新取链；不传就是老行为
     let currentUrl = url;
+    // 夸克账号直链与 __puus Cookie 绑定：换链时必须连 headers 一起换，否则新链配旧 Cookie 依旧 412。
+    // 这里保留一份可变的 currentHeaders， refresh 后 testSupport 和分片下载都用它。
+    let currentHeaders = headers;
     const refreshUrl = typeof option?.refreshUrl === 'function' ? option.refreshUrl : null;
+    // 兼容两种返回：旧的「URL 字符串」、新的「{url, headers}」。其他网盘返回字符串时行为完全不变。
+    const doRefresh = async () => {
+        const next = await refreshUrl();
+        if (!next) return false;
+        let changed = false;
+        if (typeof next === 'string') {
+            if (next !== currentUrl) {
+                currentUrl = next;
+                changed = true;
+            }
+        } else {
+            if (next.url && next.url !== currentUrl) {
+                currentUrl = next.url;
+                changed = true;
+            }
+            if (next.headers) {
+                currentHeaders = next.headers;
+                changed = true;
+            }
+        }
+        return changed;
+    };
     // 等启动清理结束再动缓存目录
     await cacheReady;
     if (currentUrlKey !== urlKey) {
@@ -122,14 +147,12 @@ async function chunkStream(inReq, outResp, url, urlKey, headers, option) {
     }
     const direct = option?.proxy === false;
     if (!urlHeadCache.has(urlKey)) {
-        let [isSupport, urlHeader] = await testSupport(currentUrl, headers, direct);
+        let [isSupport, urlHeader] = await testSupport(currentUrl, currentHeaders, direct);
         // 预检就拿到 401/403/412（直链已过期）：先换一次链再试
         if (!isSupport && refreshUrl) {
             try {
-                const next = await refreshUrl();
-                if (next && next !== currentUrl) {
-                    currentUrl = next;
-                    [isSupport, urlHeader] = await testSupport(currentUrl, headers, direct);
+                if (await doRefresh()) {
+                    [isSupport, urlHeader] = await testSupport(currentUrl, currentHeaders, direct);
                 }
             } catch (e) {
                 console.error('[chunk] refreshUrl 预检失败:', e?.message || e);
@@ -170,7 +193,9 @@ async function chunkStream(inReq, outResp, url, urlKey, headers, option) {
         option || {},
     );
     const chunkSize = Math.max(64 * 1024, Number(option.chunkSize) || 512 * 1024);
-    const poolSize = Math.min(32, Math.max(1, Number(option.poolSize) || 10));
+    // 原来硬卡 32：夸克账号直链实测 pool=96 能到 ~9MB/s、pool=32 只有 ~6MB/s，
+    // 免扫游客直链靠并发线性叠加，32 并发才 2.9MB/s。放开上限到 128，由各网盘自行决定并发。
+    const poolSize = Math.min(128, Math.max(1, Number(option.poolSize) || 10));
     const timeout = Math.max(5000, Number(option.timeout) || 10000);
 
     // ── 预热（对齐上游源 Wm 的 startup* 参数）──────────────────────────
@@ -275,7 +300,7 @@ async function chunkStream(inReq, outResp, url, urlKey, headers, option) {
                                 {
                                     Range: `bytes=${start}-${end}`,
                                 },
-                                headers,
+                                currentHeaders,
                             ),
                         });
                         const dlCache = join(cacheRoot, urlKey, `${taskId}.dl`);
@@ -323,9 +348,7 @@ async function chunkStream(inReq, outResp, url, urlKey, headers, option) {
                     const status = error?.response?.status || error?.statusCode;
                     if (refreshUrl && [401, 403, 412].includes(status)) {
                         try {
-                            const next = await refreshUrl();
-                            if (next && next !== currentUrl) {
-                                currentUrl = next;
+                            if (await doRefresh()) {
                                 dlFail[taskId] = 0;
                                 setTimeout(() => {
                                     doDLTask(slice);

@@ -248,10 +248,11 @@ const quarkGuestCache = {};
  * 完全不带 Cookie，走 fr=wechat 公共通道直接拿分享文件 download_url，
  * 不登录、不转存、不占网盘空间。失败返回 null，由调用方报错。
  */
-async function getGuestDownload(shareId, stoken, fileId, fileToken) {
+async function getGuestDownload(shareId, stoken, fileId, fileToken, force) {
     if (!shareId || !fileId) return null;
     const cached = quarkGuestCache[fileId];
-    if (cached && cached.expireAt > Date.now() + 60000) return cached.data;
+    // force=true 用于直链过期时强制重新换链，跳过缓存
+    if (!force && cached && cached.expireAt > Date.now() + 60000) return cached.data;
     try {
         const headers = {
             'User-Agent': baseHeader['User-Agent'],
@@ -487,6 +488,15 @@ export async function proxy(inReq, outResp) {
                     outResp.code(502).send('夸克免扫取链失败，请重新打开分享或稍后重试');
                     return;
                 }
+                // 游客直链过期（403/412）时强制重取新链，headers 保持游客头（不带 Cookie）
+                const refreshGuest = async () => {
+                    const fresh = await getGuestDownload(shareId, decodeURIComponent(ids[0]), ids[1], ids[2], true);
+                    if (fresh?.download_url) {
+                        quarkGuestCache[ids[1]] = {data: fresh, expireAt: Date.now() + 10 * 60 * 1000};
+                        return {url: fresh.download_url, headers: guestStreamHeaders};
+                    }
+                    return '';
+                };
                 return await chunkStream(
                     inReq,
                     outResp,
@@ -494,14 +504,17 @@ export async function proxy(inReq, outResp) {
                     // 免扫与账号直链用不同 urlKey，避免共享 urlHeadCache / 分片缓存目录互相串数据
                     `${ids[1]}-free`,
                     guestStreamHeaders,
-                    // 夸克游客直链单连接限速约 0.1MB/s，靠多连接线性叠加：32 并发 + 小分片抢首帧
+                    // 对齐免扫4K：游客直链单连接限速约 0.1MB/s、靠多连接线性叠加。
+                    // 实测并发 32→2.9MB/s、64→4.8MB/s、96→5.0MB/s，故放开到 96；
+                    // 分片从 512KB 细化到 256KB，减少慢块对有序输出的拖累。
                     chunkOption('quark', {
-                        poolSize: 32,
-                        chunkSize: 512 * 1024,
+                        refreshUrl: refreshGuest,
+                        poolSize: 96,
+                        chunkSize: 256 * 1024,
                         startupChunkSize: 128 * 1024,
                         startupBytes: 2 * 1024 * 1024,
-                        startupPoolSize: 8,
-                        // 游客通道单连接极慢（~0.1MB/s），512KB 分片需要更长的读超时，避免被 10s 默认值误杀重试
+                        startupPoolSize: 16,
+                        // 游客通道单连接极慢（~0.1MB/s），分片读超时放宽避免被误杀重试
                         timeout: 30000,
                     }),
                 );
@@ -520,15 +533,30 @@ export async function proxy(inReq, outResp) {
                 outResp.redirect(downUrl);
                 return;
             }
-            // 分片请求遇到 401/403/412（直链过期或 __puus 轮换）时强制换一条新链再继续
+            // 分片请求遇到 401/403/412（直链过期或 __puus 轮换）时强制换一条新链再继续。
+            // 关键：新直链与签发它时最新的 __puus 绑定，必须把最新 Cookie 一起返回给 chunk.js，
+            // 否则新链配旧 Cookie 立刻再 412，陷入换链死循环——这正是之前「无限越播越慢」的根因。
             const refreshUrl = async () => {
                 const fresh = await getShareDownloadFast(shareId, decodeURIComponent(ids[0]), ids[1], ids[2], true);
                 if (fresh?.download_url) {
                     quarkDownloadingCache[ids[1]] = {data: fresh, expireAt: Date.now() + QUARK_DOWNLOAD_CACHE_TTL};
-                    return fresh.download_url;
+                    return {
+                        url: fresh.download_url,
+                        headers: Object.assign({Cookie: cookie}, baseHeader),
+                    };
                 }
                 return '';
             };
+            // 账号直链实测 pool=10 只有 ~5MB/s、pool=64 能到 ~8MB/s；用户配置偏低时抬高下限。
+            const accChunk = chunkOption('quark', {
+                refreshUrl,
+                // 账号直链按节点限速，单分片可能超过 10s；放宽读超时避免被中止重试
+                timeout: 30000,
+                // 夸克单连接只有 0.3~0.5MB/s，预热区 4 并发会明显压低前几 MB 速度，提高到 8 并发
+                startupBytes: 2 * 1024 * 1024,
+                startupPoolSize: 8,
+            });
+            accChunk.poolSize = Math.max(accChunk.poolSize, 64);
             return await chunkStream(
                 inReq,
                 outResp,
@@ -540,14 +568,7 @@ export async function proxy(inReq, outResp) {
                     },
                     baseHeader,
                 ),
-                chunkOption('quark', {
-                    refreshUrl,
-                    // 账号直链按节点限速，单分片可能超过 10s；放宽读超时避免被中止重试
-                    timeout: 30000,
-                    // 夸克单连接只有 0.3~0.5MB/s，预热区 4 并发会明显压低前几 MB 速度，提高到 8 并发
-                    startupBytes: 2 * 1024 * 1024,
-                    startupPoolSize: 8,
-                }),
+                accChunk,
             );
         }
     }
