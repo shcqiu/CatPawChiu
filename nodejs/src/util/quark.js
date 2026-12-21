@@ -47,6 +47,25 @@ export async function initQuark(inReq) {
     cookie = await getCache(inReq.server);
 }
 
+/**
+ * 夸克每个接口响应都可能下发新的 __puus（会话轮换），且下载直链与「签发它时最新的 __puus」绑定：
+ * 用旧 __puus 去请求 dl-pc-zb 直链会直接 412 Precondition Failed。
+ * 所有带 Cookie 的请求（api() 与直接 req.post 的取链接口）都必须回写这里。
+ */
+async function applySetCookie(resp) {
+    const setCookie = resp?.headers?.['set-cookie'];
+    if (!setCookie) return;
+    const puus = (Array.isArray(setCookie) ? setCookie.join(';;;') : String(setCookie)).match(/__puus=([^;]+)/);
+    if (!puus) return;
+    const old = (cookie.match(/__puus=([^;]+)/) || [])[1] || '';
+    if (old === puus[1]) return;
+    cookie = /__puus=/.test(cookie)
+        ? cookie.replace(/__puus=[^;]+/, `__puus=${puus[1]}`)
+        : `${cookie.replace(/;\s*$/, '')}; __puus=${puus[1]}`;
+    if (localServer) await setCache(localServer, cookie);
+    else if (ckey) await localDb.push(`/quark/${ckey}`, cookie);
+}
+
 async function api(url, data, headers, method, retry) {
     headers = headers || {};
     Object.assign(headers, baseHeader);
@@ -95,19 +114,7 @@ async function api(url, data, headers, method, retry) {
                       return err.response || { status: 500, data: {} };
                   });
     const leftRetry = retry || 3;
-    if (resp.headers['set-cookie']) {
-        const puus = resp.headers['set-cookie'].join(';;;').match(/__puus=([^;]+)/);
-        if (puus) {
-            const old = (cookie.match(/__puus=([^;]+)/) || [])[1] || '';
-            if (old !== puus[1]) {
-                cookie = /__puus=/.test(cookie)
-                    ? cookie.replace(/__puus=[^;]+/, `__puus=${puus[1]}`)
-                    : `${cookie.replace(/;\s*$/, '')}; __puus=${puus[1]}`;
-                if (localServer) await setCache(localServer, cookie);
-                else if (ckey) await localDb.push(`/quark/${ckey}`, cookie);
-            }
-        }
-    }
+    await applySetCookie(resp);
     if (resp.status === 429 && leftRetry > 0) {
         await delay(1000);
         return await api(url, data, headers, method, leftRetry - 1);
@@ -287,10 +294,12 @@ const guestStreamHeaders = {
  * 夸克提速：先用社交接口换 dl_token，再直接取分享文件 download_url，
  * 免去「转存到自己网盘 + 轮询任务」的一整轮等待（上游源同款）。
  */
-async function getShareDownloadFast(shareId, stoken, fileId, fileToken) {
+async function getShareDownloadFast(shareId, stoken, fileId, fileToken, force) {
     if (!shareId || !fileId) return null;
-    const cached = quarkDirectCache[fileId];
-    if (cached && cached.expireAt > Date.now() + 60000) return cached.data;
+    if (!force) {
+        const cached = quarkDirectCache[fileId];
+        if (cached && cached.expireAt > Date.now() + 60000) return cached.data;
+    }
     try {
         const now = String(Date.now());
         const headers = {
@@ -305,8 +314,13 @@ async function getShareDownloadFast(shareId, stoken, fileId, fileToken) {
             {conversation_id: `300000${now}`, conversation_type: 3, msg_id: `${now}000`},
             opt,
         );
+        // dl_token 与请求 acquire_dl_token 时用的 Cookie 绑定：这两步之间不能换 __puus，
+        // 否则 file/download 会报「非法token」。等 download 返回后再统一回写最新 __puus。
         const dlToken = tk.data?.data?.token;
-        if (!dlToken) return null;
+        if (!dlToken) {
+            await applySetCookie(tk);
+            return null;
+        }
         const resp = await req.post(
             'https://drive-pc.quark.cn/1/clouddrive/file/download?pr=ucpro&fr=pc',
             {
@@ -319,6 +333,9 @@ async function getShareDownloadFast(shareId, stoken, fileId, fileToken) {
             },
             opt,
         );
+        // 直链与本次响应下发的 __puus 绑定，必须先回写再用（响应没带就退回用 tk 的）
+        if (resp?.headers?.['set-cookie']) await applySetCookie(resp);
+        else await applySetCookie(tk);
         const item = resp.data?.data?.[0];
         if (item?.download_url) {
             // 直链缓存 10 分钟：既省重复换 token，又不会拿到过期地址
@@ -433,6 +450,8 @@ export async function detail(shareUrl) {
 
 const quarkTranscodingCache = {};
 const quarkDownloadingCache = {};
+// 直链缓存有效期：过期后重新换链，避免一直复用已失效/已 412 的旧地址
+const QUARK_DOWNLOAD_CACHE_TTL = 10 * 60 * 1000;
 
 export async function proxy(inReq, outResp) {
     await initQuark(inReq)
@@ -482,14 +501,17 @@ export async function proxy(inReq, outResp) {
                         startupChunkSize: 128 * 1024,
                         startupBytes: 2 * 1024 * 1024,
                         startupPoolSize: 8,
+                        // 游客通道单连接极慢（~0.1MB/s），512KB 分片需要更长的读超时，避免被 10s 默认值误杀重试
+                        timeout: 30000,
                     }),
                 );
             }
-            if (!quarkDownloadingCache[ids[1]]) {
+            const cachedDown = quarkDownloadingCache[ids[1]];
+            if (!cachedDown || cachedDown.expireAt < Date.now()) {
                 const down = await getDownload(shareId, decodeURIComponent(ids[0]), ids[1], ids[2], flag == 'down');
-                if (down) quarkDownloadingCache[ids[1]] = down;
+                if (down) quarkDownloadingCache[ids[1]] = {data: down, expireAt: Date.now() + QUARK_DOWNLOAD_CACHE_TTL};
             }
-            downUrl = quarkDownloadingCache[ids[1]]?.download_url || '';
+            downUrl = quarkDownloadingCache[ids[1]]?.data?.download_url || '';
             if (!downUrl) {
                 outResp.code(502).send('夸克取链失败，请重新打开分享或稍后重试');
                 return;
@@ -498,20 +520,36 @@ export async function proxy(inReq, outResp) {
                 outResp.redirect(downUrl);
                 return;
             }
+            // 分片请求遇到 401/403/412（直链过期或 __puus 轮换）时强制换一条新链再继续
+            const refreshUrl = async () => {
+                const fresh = await getShareDownloadFast(shareId, decodeURIComponent(ids[0]), ids[1], ids[2], true);
+                if (fresh?.download_url) {
+                    quarkDownloadingCache[ids[1]] = {data: fresh, expireAt: Date.now() + QUARK_DOWNLOAD_CACHE_TTL};
+                    return fresh.download_url;
+                }
+                return '';
+            };
+            return await chunkStream(
+                inReq,
+                outResp,
+                downUrl,
+                ids[1],
+                Object.assign(
+                    {
+                        Cookie: cookie,
+                    },
+                    baseHeader,
+                ),
+                chunkOption('quark', {
+                    refreshUrl,
+                    // 账号直链按节点限速，单分片可能超过 10s；放宽读超时避免被中止重试
+                    timeout: 30000,
+                    // 夸克单连接只有 0.3~0.5MB/s，预热区 4 并发会明显压低前几 MB 速度，提高到 8 并发
+                    startupBytes: 2 * 1024 * 1024,
+                    startupPoolSize: 8,
+                }),
+            );
         }
-        return await chunkStream(
-            inReq,
-            outResp,
-            downUrl,
-            ids[1],
-            Object.assign(
-                {
-                    Cookie: cookie,
-                },
-                baseHeader,
-            ),
-            chunkOption('quark'),
-        );
     }
 }
 
@@ -593,6 +631,8 @@ export async function play(inReq, outResp) {
         }
         // 极端情况下直链第一次失败但官方转码也为空，再补一次兜底，避免整条线路返回空地址
         if (!urls.length) await tryDirect(directLabel);
+        // tryDirect 可能刚刷新过 __puus，返回给播放器的请求头同步成最新 Cookie
+        result.header.Cookie = cookie;
         if (ids[4]) {
             result.extra = {
                 subt: `${proxyUrl}/src/subt/${ids[0]}/${encodeURIComponent(ids[1])}*${ids[4]}*${ids[5]}/.bin`,

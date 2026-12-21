@@ -361,7 +361,9 @@ async function chunkStream(inReq, outResp, url, urlKey, headers, option) {
         let waitTicks = 0;
         (async function waitReadFile() {
             try {
-                if (readPos >= contentLength || stop) {
+                // 有限 Range 请求读满 byteEnd 后必须立刻收流：否则会继续等后面的分片，
+                // 客户端收不到 EOF 一直挂到 15s 兜底超时（播放器按 Range 分段取数据时表现为卡顿/低速）
+                if (readPos > byteEnd || readPos >= contentLength || stop) {
                     stream.end();
                     resolve();
                     return;
