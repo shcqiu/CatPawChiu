@@ -2731,7 +2731,6 @@ function SortableSiteRow({site, status, testing, testResult, draggable = true, o
               <ThunderboltOutlined/>
             </button>
           )}
-          <Switch className="site-switch" size="small" checked={site.enable !== false} onChange={onEnable}/>
           {onRename && (
             <button className="site-edit site-rename" onClick={onRename} title="自定义名称">
               <FormOutlined/>
@@ -2743,6 +2742,8 @@ function SortableSiteRow({site, status, testing, testResult, draggable = true, o
               <DeleteOutlined/>
             </button>
           )}
+          {/* 启用开关固定放最右侧，方便整列对齐快速扫视 / 操作 */}
+          <Switch className="site-switch" size="small" checked={site.enable !== false} onChange={onEnable}/>
         </span>
       </div>
     </div>
