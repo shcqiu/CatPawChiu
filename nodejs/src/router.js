@@ -19,6 +19,10 @@ import weishi from "./spider/video/weishi.js";
 import xingmengasmr from "./spider/video/xingmengasmr.js";
 import mizhi from "./spider/video/mizhi.js";
 import prshinezenx from "./spider/video/prshinezenx.js";
+import binafuren from "./spider/video/binafuren.js";
+import wz91 from "./spider/video/wz91.js";
+import ai91 from "./spider/video/ai91.js";
+import nai11 from "./spider/video/nai11.js";
 import {getCache, getGroupOrder, getHideSensitive} from "./website/sites.js";
 import {getCache as getDanmuSetting, getAnimePref} from "./website/danmu.js";
 // 内置弹幕服务（移植 huangxd-/danmu_api）：/danmaku、/api/v2/*、/bili-danmu 都由这里挂上
@@ -156,7 +160,7 @@ let spiderCache = null;
 let spiderCacheAt = 0;
 
 const buildSpiders = async (server) => {
-    const spiders = [douban, mogg, wogg, tgchannel, tgsou, baseset, push, gying, douyu, huya, douyinlive, bililive, weishi, xingmengasmr, mizhi, prshinezenx, ikanbot, mipan, pansou, haopian, wanpan, rebo, baoduanju, jjsou, girigiri, tingyoufm, woniu,
+    const spiders = [douban, mogg, wogg, tgchannel, tgsou, baseset, push, gying, douyu, huya, douyinlive, bililive, weishi, xingmengasmr, mizhi, prshinezenx, binafuren, wz91, ai91, nai11, ikanbot, mipan, pansou, haopian, wanpan, rebo, baoduanju, jjsou, girigiri, tingyoufm, woniu,
         dkafei, dquanpansou, d123ypzysq, dresou, djianpian, dxingya, dhanju, danich, ddbku, dhanxiaoquan, dciyuancheng, dczzy, ddashixiong, ddoubi, dxifannext, dzhuiju, dguazi, djuzhi, ddmghg, gyweb, dongpian, libvio, jinpai, dduanjuqimiao, dmanjuhuolong,
         ...niuer4k,
         jinguoduanju, huangdou, chengguo, fenzhu, mengtaiqi, xiaopingguo, gulu, getav, manko,
@@ -865,7 +869,7 @@ export default async function router(fastify, {db, config: serverConfig}) {
                 async function (_request, reply) {
                     const {config, savedSites, groupOrder} = await buildConfig()
                     // 同一套逻辑，只是按保存列表里的 enable 过滤（停用的源不下发客户端）；
-                    // hideSensitive 由配置中心「陌上尘」按钮控制，同步隐藏那 8 个源（不改 enable）。
+                    // hideSensitive 由配置中心「陌上尘」按钮控制，同步隐藏那 12 个源（不改 enable）。
                     const hideSensitive = await getHideSensitive(_request.server)
                     config.video.sites = buildVideoSiteList(config.video.sites, savedSites, {respectEnable: true, hideSensitive, groupOrder})
                     // 用跨设备可达的对外地址，而不是写死 127.0.0.1（电视盒/手机上 127 指向设备自身）
