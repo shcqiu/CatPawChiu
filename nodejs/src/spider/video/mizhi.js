@@ -196,10 +196,11 @@ function urlOrigin(u) {
   } catch { return ''; }
 }
 
-function mediaProxyUrl(origin, target, ref) {
-  return `${origin}/spider/mizhi/3/hls-media?url=${encodeURIComponent(target)}&ref=${encodeURIComponent(ref)}`;
+function mediaProxyUrl(origin, target, ref, sid) {
+  return `${origin}/spider/mizhi/3/hls-media?url=${encodeURIComponent(target)}&ref=${encodeURIComponent(ref)}&sid=${encodeURIComponent(sid)}`;
 }
 
+/** 拉取 m3u8 清单（小文件，直连即可） */
 async function fetchUpstream(url, ref, extra = {}) {
   await assertSafeUrl(url, {allowPrivate: true, allowLoopback: false});
   const headers = {
@@ -224,6 +225,83 @@ async function fetchUpstream(url, ref, extra = {}) {
   throw lastErr;
 }
 
+// ── 分片加速：优选出口 + 后台预取缓存 ────────────────────────────────────────
+// 实测该站 CDN 直连单片 4~9.7s（而每片仅对应 3~4.8s 画面），Karing 3066 出口
+// 仅 1.5~2.5s；再配合后台预取，把上游抖动完全抹平在缓冲里。
+const PROXY_PORTS = [3066, 3067, 3065];
+let exitState = {port: 3066, at: Date.now(), fails: 0};
+const SEG_CACHE = new Map();   // url -> {buf, ct, at}
+const PLAYLISTS = new Map();   // sid -> {urls: [], at}
+const INFLIGHT = new Map();    // url -> Promise
+let sidSeq = 0;
+const CACHE_MAX = 80;          // 约 30MB 上限
+const CACHE_TTL = 5 * 60 * 1000;
+
+function cachePut(url, data) {
+  const now = Date.now();
+  for (const [k, v] of SEG_CACHE) {
+    if (now - v.at > CACHE_TTL) SEG_CACHE.delete(k);
+  }
+  SEG_CACHE.delete(url);
+  SEG_CACHE.set(url, {buf: data.buf, ct: data.ct, at: now});
+  while (SEG_CACHE.size > CACHE_MAX) SEG_CACHE.delete(SEG_CACHE.keys().next().value);
+}
+
+function proxyCfg(port) {
+  return port ? {host: '127.0.0.1', port, protocol: 'http'} : false;
+}
+
+/** 分片 / key：按出口优先级尝试并记住最快可用出口，失败自动降级 */
+async function fetchSegment(url, ref, extra = {}) {
+  await assertSafeUrl(url, {allowPrivate: true, allowLoopback: false});
+  const headers = {
+    'User-Agent': UA,
+    Accept: '*/*',
+    ...(ref ? {Referer: ref} : {}),
+    ...(extra.headers || {}),
+  };
+  const candidates = [...new Set([exitState.port, ...PROXY_PORTS, null])];
+  let lastErr;
+  for (const port of candidates) {
+    try {
+      const r = await req.get(url, {
+        headers,
+        proxy: proxyCfg(port),
+        timeout: extra.timeout || 9000,
+        responseType: 'arraybuffer',
+        validateStatus: (s) => s >= 200 && s < 400,
+        transformResponse: undefined,
+      });
+      exitState = {port, at: Date.now(), fails: 0};
+      return {buf: Buffer.from(r.data), ct: r.headers?.['content-type'] || 'application/octet-stream'};
+    } catch (e) {
+      lastErr = e;
+      if (exitState.port === port) {
+        exitState.fails += 1;
+        if (exitState.fails >= 2) exitState = {port: null, at: 0, fails: 0};
+      }
+    }
+  }
+  throw lastErr;
+}
+
+/** 带去重的后台预取（并发有限，静默失败） */
+function prefetch(url, ref) {
+  if (SEG_CACHE.has(url) || INFLIGHT.has(url)) return;
+  const p = fetchSegment(url, ref)
+    .then((d) => cachePut(url, d))
+    .catch(() => { /* 交由客户端请求时再实时拉 */ })
+    .finally(() => INFLIGHT.delete(url));
+  INFLIGHT.set(url, p);
+}
+
+function prefetchWindow(sid, from, count = 6) {
+  const pl = PLAYLISTS.get(sid);
+  if (!pl) return;
+  if (Date.now() - pl.at > CACHE_TTL) { PLAYLISTS.delete(sid); return; }
+  for (const u of pl.urls.slice(from, from + count)) prefetch(u, pl.ref);
+}
+
 /** 展开 master 并把所有子 m3u8 / 分片 / key 改写成服务端代理地址 */
 async function hlsHandler(inReq, reply) {
   const raw = String(inReq?.query?.url || '').trim();
@@ -233,6 +311,7 @@ async function hlsHandler(inReq, reply) {
   catch { return reply.code(400).send('blocked url'); }
   const ref = String(inReq?.query?.ref || '').trim() || urlOrigin(m3u8Url);
   const origin = reqOrigin(inReq);
+  const sid = `m${++sidSeq}`;
 
   try {
     let text = String((await fetchUpstream(m3u8Url, ref)).data || '');
@@ -255,6 +334,8 @@ async function hlsHandler(inReq, reply) {
       m3u8Url = sub;
     }
     const out = [];
+    const segUrls = [];
+    const keyUrls = [];
     for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
       const t = line.trim();
       if (!t) continue;
@@ -262,15 +343,21 @@ async function hlsHandler(inReq, reply) {
         out.push(line.replace(/URI="([^"]+)"/i, (_all, uri) => {
           let abs;
           try { abs = new URL(uri, m3u8Url).toString(); } catch { return _all; }
-          return `URI="${mediaProxyUrl(origin, abs, ref)}"`;
+          keyUrls.push(abs);
+          return `URI="${mediaProxyUrl(origin, abs, ref, sid)}"`;
         }));
       } else {
         let abs;
         try { abs = new URL(t, m3u8Url).toString(); } catch { continue; }
-        out.push(mediaProxyUrl(origin, abs, ref));
+        segUrls.push(abs);
+        out.push(mediaProxyUrl(origin, abs, ref, sid));
       }
     }
     if (out[0] !== '#EXTM3U') out.unshift('#EXTM3U');
+    // 记录分片序列，启动后台预取（客户端起播前即可备好前几片及 AES key）
+    PLAYLISTS.set(sid, {urls: [...keyUrls, ...segUrls], ref, at: Date.now()});
+    while (PLAYLISTS.size > 20) PLAYLISTS.delete(PLAYLISTS.keys().next().value);
+    setImmediate(() => prefetchWindow(sid, 0, 6));
     return reply
       .header('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8')
       .header('Access-Control-Allow-Origin', '*')
@@ -282,27 +369,55 @@ async function hlsHandler(inReq, reply) {
   }
 }
 
-/** 分片 / AES key 透传代理 */
+/** 分片 / AES key 缓存透传代理：命中预取缓存秒回，未命中走优选出口并继续预取后续 */
 async function hlsMediaHandler(inReq, reply) {
   const raw = String(inReq?.query?.url || '').trim();
   const ref = String(inReq?.query?.ref || '').trim();
+  const sid = String(inReq?.query?.sid || '').trim();
   if (!raw) return reply.code(400).send('missing url');
   try { await assertSafeUrl(raw, {allowPrivate: true, allowLoopback: false}); }
   catch { return reply.code(400).send('blocked url'); }
   const range = inReq?.headers?.range;
-  try {
-    const r = await fetchUpstream(raw, ref, {
-      responseType: 'arraybuffer',
-      timeout: 20000,
-      headers: range ? {Range: range} : {},
-    });
-    const ct = r.headers?.['content-type'] || 'application/octet-stream';
+  const sendBuf = (buf, ct, cached) => {
     reply
       .header('Content-Type', ct)
       .header('Access-Control-Allow-Origin', '*')
-      .header('Accept-Ranges', 'bytes');
-    if (r.headers?.['content-range']) reply.header('Content-Range', r.headers['content-range']);
-    return reply.send(Buffer.from(r.data));
+      .header('Accept-Ranges', 'bytes')
+      .header('X-Mizhi-Cache', cached ? 'hit' : 'miss');
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (m) {
+        const start = m[1] ? Number(m[1]) : 0;
+        const end = m[2] ? Math.min(Number(m[2]), buf.length - 1) : buf.length - 1;
+        if (start <= end && start < buf.length) {
+          const slice = buf.subarray(start, end + 1);
+          reply.code(206).header('Content-Range', `bytes ${start}-${end}/${buf.length}`);
+          return reply.send(slice);
+        }
+      }
+    }
+    return reply.send(buf);
+  };
+  try {
+    const hit = SEG_CACHE.get(raw);
+    if (hit && Date.now() - hit.at < CACHE_TTL) {
+      // 命中后继续向后滚动预取
+      const pl = PLAYLISTS.get(sid);
+      if (pl) {
+        const idx = pl.urls.indexOf(raw);
+        if (idx >= 0) setImmediate(() => prefetchWindow(sid, idx + 1, 6));
+      }
+      return sendBuf(hit.buf, hit.ct, true);
+    }
+    // 始终拉完整分片再缓存，Range 由 sendBuf 本地切片，避免缓存半片
+    const data = await fetchSegment(raw, ref);
+    cachePut(raw, data);
+    const pl = PLAYLISTS.get(sid);
+    if (pl) {
+      const idx = pl.urls.indexOf(raw);
+      if (idx >= 0) setImmediate(() => prefetchWindow(sid, idx + 1, 6));
+    }
+    return sendBuf(data.buf, data.ct, false);
   } catch (e) {
     console.warn('[mizhi.hls-media] failed:', e?.message || e);
     return reply.code(502).send('upstream failed');
