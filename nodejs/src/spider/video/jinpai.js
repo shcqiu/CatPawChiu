@@ -5,7 +5,7 @@
  * 接口要求签名：
  *   sign = sha1(md5(按插入顺序拼接的 k=v，含 key 与 t))
  *   请求头带 t（毫秒时间戳）、sign、deviceid（随机 UUID）
- * 域名有 5 个备选，启动时并发探测（`/api/mw-movie/anonymous/get/filer?type`），
+ * 域名有多个备选，启动时并发探测（`/api/mw-movie/anonymous/get/filer/type`），
  * 取第一个 200 且是 JSON、code 不是 122012（签名被拒）的域名。
  *
  * 详情把 episodeList 拼成 `名称$播放id@@nid`，# 分隔；播放再拿 id+nid 换直链。
@@ -17,6 +17,9 @@ import {TIMEOUT_SHORT} from '../../util/timeouts.js';
 const KEY = 'cb808529bae6b6be45ecfab29a4889bc';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.61 Safari/537.36';
 const DEFAULT_HOSTS = [
+    // 2026-12-22：老域名全部失效（超时 / 307 验证循环 / 签名被拒），
+    // 上游当前可用线路是 m.sunnafh.com，签名算法与 KEY 不变。
+    'https://m.sunnafh.com',
     'https://www.ksnnhbj.com',
     'https://m.hkybqufgh.com',
     'https://m.sizhengxt.com',
@@ -96,7 +99,9 @@ async function ensureBase(server) {
             return base;
         }
         const probe = urls.map(async (u) => {
-            const resp = await req.get(u + '/api/mw-movie/anonymous/get/filer?type', {
+            // 注意：旧探测路径 /get/filer?type 在新线路上返回 122001（应用签名失败），
+            // 实际分类接口是 /get/filer/type；/test 也用这个路径。
+            const resp = await req.get(u + '/api/mw-movie/anonymous/get/filer/type', {
                 headers: {...headers({}), 'User-Agent': UA},
                 timeout: 5000,
                 proxy: false,
@@ -242,8 +247,10 @@ async function category(inReq) {
     const data = resp.data && typeof resp.data === 'object' ? resp.data : null;
     const list = data && Array.isArray(data.list) ? data.list : [];
     const rows = mapList(list);
-    // 上游不返回总页数，按「还有下一页」给一个不会卡住的保守值；空结果收敛为 1 页
-    return {page, pagecount: rows.length ? 9999 : 1, limit: 30, total: rows.length ? 999999 : 0, list: rows};
+    // 新线路已返回 totalPage/totalCount，直接用真实分页；没有时再退回保守值
+    const totalPage = Number(data?.totalPage) || (rows.length ? page + 1 : 1);
+    const totalCount = Number(data?.totalCount) || rows.length;
+    return {page, pagecount: Math.max(1, totalPage), limit: 30, total: totalCount, list: rows};
 }
 
 async function detail(inReq) {
@@ -302,7 +309,9 @@ async function search(inReq) {
     const list = result && Array.isArray(result.list) ? result.list : [];
     const rows = mapList(list);
     const p = parseInt(page, 10) || 1;
-    return {page: p, pagecount: rows.length ? 9999 : 1, limit: 8, total: rows.length ? 999999 : 0, list: rows};
+    const totalPage = Number(result?.totalPage) || (rows.length ? p + 1 : 1);
+    const totalCount = Number(result?.totalCount) || rows.length;
+    return {page: p, pagecount: Math.max(1, totalPage), limit: 8, total: totalCount, list: rows};
 }
 
 /** 配置中心测试按钮：只拉分类接口，不拉完整首页 */
