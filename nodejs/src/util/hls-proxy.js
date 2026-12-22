@@ -38,12 +38,80 @@ export function reqOrigin(inReq) {
   return `${proto}://${host}`;
 }
 
-/** 生成带出口优选与缓存记忆的 GET 器 */
+/**
+ * 生成带「出口自动测速择优 + 慢请求对冲」的 GET 器。
+ *
+ * 旧实现固定从 3066 起、只有失败才换出口，从不比较哪个出口更快。
+ * 实测 11奶 分片（单块 1~1.25MB）经 3066 需 2.8~3.2s、经 3067 仅 2.3~2.8s，
+ * 直连 4.4~16s —— 固定 3066 就会持续慢一档。
+ *
+ * 现在按真实请求的 EWMA 延迟 + 连续失败数给每个出口（3066/3067/3065/直连）动态排序：
+ *   - 每个成功/失败请求都记账，下一次自动用最快出口
+ *   - 分片请求超过 hedgeAfter 仍未回来时，并发次快出口，谁先成功用谁（输的 abort）
+ *   - 后台预取请求关闭对冲，避免多片并发时互相放大带宽竞争
+ */
 export function createExitFetcher(options = {}) {
   const ports = options.ports || PROXY_PORTS;
   const allowDirect = options.allowDirect !== false;
   const ua = options.ua || UA;
-  let exitState = {port: ports[0] ?? null, at: Date.now(), fails: 0};
+  const hedgeAfter = options.hedgeAfter ?? 3000;
+  const candidatesAll = [...new Set([
+    ...ports,
+    ...(allowDirect ? [null] : []),
+  ])];
+  const FAIL_DECAY = 10 * 60 * 1000;
+  const stats = new Map(candidatesAll.map((p, i) => [p, {
+    ms: 1000 + i * 60, fail: 0, failAt: 0, okAt: 0, at: 0,
+  }]));
+  let probing = false;
+  let probedAt = 0;
+
+  function ordered() {
+    const now = Date.now();
+    return candidatesAll.slice().sort((a, b) => {
+      const sa = stats.get(a), sb = stats.get(b);
+      const fa = sa.fail && now - sa.failAt < FAIL_DECAY ? sa.fail : 0;
+      const fb = sb.fail && now - sb.failAt < FAIL_DECAY ? sb.fail : 0;
+      return (fa - fb) || (sa.ms - sb.ms) || (candidatesAll.indexOf(a) - candidatesAll.indexOf(b));
+    });
+  }
+
+  function note(port, ms, ok) {
+    const s = stats.get(port);
+    if (!s) return;
+    if (ok) {
+      s.ms = s.okAt ? Math.round(s.ms * 0.6 + ms * 0.4) : ms;
+      s.fail = 0;
+      s.okAt = Date.now();
+    } else {
+      s.fail += 1;
+      s.failAt = Date.now();
+    }
+  }
+
+  async function once(port, url, headers, opts, signal) {
+    const t = Date.now();
+    const r = await req.get(url, {
+      headers,
+      proxy: proxyCfg(port),
+      timeout: opts.timeout || 15000,
+      signal,
+      responseType: opts.responseType || 'text',
+      validateStatus: (s) => s >= 200 && s < 400,
+      transformResponse: opts.responseType === 'arraybuffer' ? undefined : [(x) => x],
+    });
+    const ms = Date.now() - t;
+    if (!signal?.aborted) note(port, ms, true);
+    return opts.binary
+      ? {
+          data: Buffer.from(r.data),
+          ct: r.headers?.['content-type'] || 'application/octet-stream',
+          cr: r.headers?.['content-range'] || '',
+          cl: r.headers?.['content-length'] || '',
+          status: r.status,
+        }
+      : r;
+  }
 
   async function get(url, opts = {}) {
     const headers = {
@@ -51,40 +119,86 @@ export function createExitFetcher(options = {}) {
       Accept: opts.accept || '*/*',
       ...(opts.headers || {}),
     };
-    const candidates = [...new Set([
-      exitState.port,
-      ...ports,
-      ...(allowDirect ? [null] : []),
-    ])].filter((p) => p !== undefined);
-    let lastErr;
-    for (const port of candidates) {
-      try {
-        const r = await req.get(url, {
-          headers,
-          proxy: proxyCfg(port),
-          timeout: opts.timeout || 15000,
-          responseType: opts.responseType || 'text',
-          validateStatus: (s) => s >= 200 && s < 400,
-          transformResponse: opts.responseType === 'arraybuffer' ? undefined : [(x) => x],
-        });
-        if (opts.binary) {
-          return {data: Buffer.from(r.data), ct: r.headers?.['content-type'] || 'application/octet-stream'};
-        }
-        return r;
-      } catch (e) {
-        lastErr = e;
-        if (exitState.port === port) {
-          exitState.fails += 1;
-          if (exitState.fails >= 2) {
-            exitState = {port: allowDirect ? null : (ports[0] ?? null), at: 0, fails: 0};
-          }
-        }
-      }
+    // Range 并行时固定同一出口，避免同一分片的几段各走各的出口
+    if (opts.port !== undefined) {
+      return once(opts.port, url, headers, opts);
     }
-    throw lastErr;
+    const order = ordered();
+    // 只对分片（binary）启用慢出口对冲；页面请求由 smart-url 负责对冲，避免重复打流量
+    const hedge = opts.hedge !== false && Boolean(opts.binary) && order.length > 1;
+    const abortA = hedge ? new AbortController() : null;
+    const started = Date.now();
+    let timer = null;
+    let fired = false;
+    let abortB = null;
+    const firstP = once(order[0], url, headers, opts, abortA?.signal)
+      .then((r) => { if (timer) clearTimeout(timer); return r; });
+    const tasks = [firstP];
+
+    if (hedge) {
+      const hedgeP = new Promise((resolve, reject) => {
+        const fire = () => {
+          if (fired) return;
+          fired = true;
+          // 第一发还没回来：给它的延迟记一个下界，让更快的出口排到前面
+          note(order[0], Date.now() - started, true);
+          abortB = new AbortController();
+          once(order[1], url, headers, opts, abortB.signal).then(resolve, reject);
+        };
+        timer = setTimeout(fire, hedgeAfter);
+        firstP.catch(() => { if (timer) clearTimeout(timer); fire(); });
+      });
+      tasks.push(hedgeP);
+    }
+
+    try {
+      const win = await Promise.any(tasks);
+      if (abortA && fired) abortA.abort();
+      if (abortB && !fired) abortB.abort();
+      return win;
+    } catch (e) {
+      if (timer) clearTimeout(timer);
+      // 前两个出口都失败：剩下的串行补试（通常已无可用出口）
+      let lastErr = e?.errors?.[0] || e;
+      for (const port of order.slice(hedge ? 2 : 1)) {
+        try { return await once(port, url, headers, opts); }
+        catch (err) { lastErr = err; }
+      }
+      throw lastErr;
+    }
   }
 
-  return {get, state: () => ({...exitState}), ports, allowDirect};
+  /** 后台并发探测各出口，抹平首次冷启动选错出口的问题 */
+  async function probeExits(url, headers = {}, timeout = 3500) {
+    if (probing || Date.now() - probedAt < 5 * 60 * 1000) return;
+    probing = true;
+    probedAt = Date.now();
+    try {
+      await Promise.all(candidatesAll.map(async (port) => {
+        const t = Date.now();
+        try {
+          await req.get(url, {
+            headers: {'User-Agent': ua, Accept: '*/*', ...headers},
+            proxy: proxyCfg(port),
+            timeout,
+            responseType: 'arraybuffer',
+            validateStatus: (s) => s >= 200 && s < 400,
+            transformResponse: undefined,
+          });
+          note(port, Date.now() - t, true);
+        } catch { /* 失败出口自然沉底 */ }
+      }));
+    } finally { probing = false; }
+  }
+
+  return {
+    get,
+    probeExits,
+    orderedPorts: ordered,
+    state: () => Object.fromEntries(ordered().map((p) => [p ?? 'direct', {...stats.get(p)}])),
+    ports: candidatesAll,
+    allowDirect,
+  };
 }
 
 /** 为某个站源注册 HLS 代理路由，返回代理 URL 构造函数 */
@@ -114,25 +228,30 @@ export function createHlsProxy(fastify, options = {}) {
     return `${origin}/spider/${key}/${type}/hls-media?url=${encodeURIComponent(target)}&ref=${encodeURIComponent(ref)}&sid=${encodeURIComponent(sid)}`;
   }
 
-  async function fetchSegment(url, ref) {
+  /**
+   * 拉分片。后台预取不加对冲（避免多片并发时互相放大带宽竞争），
+   * 客户端实时请求缓存未命中时才启用慢出口对冲兜底。
+   */
+  async function fetchSegment(url, ref, hedge = false) {
     return fetcher.get(url, {
       headers: {...headers, ...(ref ? {Referer: ref} : {})},
       responseType: 'arraybuffer',
       binary: true,
       timeout: 9000,
+      hedge,
     });
   }
 
   function prefetch(url, ref) {
     if (SEG_CACHE.has(url) || INFLIGHT.has(url)) return;
-    const p = fetchSegment(url, ref)
+    const p = fetchSegment(url, ref, false)
       .then((d) => cachePut(url, d))
       .catch(() => {})
       .finally(() => INFLIGHT.delete(url));
     INFLIGHT.set(url, p);
   }
 
-  function prefetchWindow(sid, from, count = 6) {
+  function prefetchWindow(sid, from, count = 3) {
     const pl = PLAYLISTS.get(sid);
     if (!pl) return;
     if (Date.now() - pl.at > CACHE_TTL) { PLAYLISTS.delete(sid); return; }
@@ -198,7 +317,8 @@ export function createHlsProxy(fastify, options = {}) {
       if (out[0] !== '#EXTM3U') out.unshift('#EXTM3U');
       PLAYLISTS.set(sid, {urls: [...keyUrls, ...segUrls], ref, at: Date.now()});
       while (PLAYLISTS.size > 20) PLAYLISTS.delete(PLAYLISTS.keys().next().value);
-      setImmediate(() => prefetchWindow(sid, 0, 6));
+      // 后台预取首批分片；出口速度由真实分片请求的 EWMA 排名 + 慢请求对冲动态学习
+      setImmediate(() => prefetchWindow(sid, 0, 3));
       return reply
         .header('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8')
         .header('Access-Control-Allow-Origin', '*')
@@ -244,16 +364,16 @@ export function createHlsProxy(fastify, options = {}) {
         const pl = PLAYLISTS.get(sid);
         if (pl) {
           const idx = pl.urls.indexOf(raw);
-          if (idx >= 0) setImmediate(() => prefetchWindow(sid, idx + 1, 6));
+          if (idx >= 0) setImmediate(() => prefetchWindow(sid, idx + 1, 3));
         }
         return sendBuf(hit.buf, hit.ct, true);
       }
-      const data = await fetchSegment(raw, ref);
+      const data = await fetchSegment(raw, ref, true);
       cachePut(raw, data);
       const pl = PLAYLISTS.get(sid);
       if (pl) {
         const idx = pl.urls.indexOf(raw);
-        if (idx >= 0) setImmediate(() => prefetchWindow(sid, idx + 1, 6));
+        if (idx >= 0) setImmediate(() => prefetchWindow(sid, idx + 1, 3));
       }
       return sendBuf(data.data, data.ct, false);
     } catch (e) {

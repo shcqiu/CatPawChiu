@@ -103,6 +103,7 @@ export function createSmartUrl(cfg) {
         probePaths = ['/'],
         validate = looksReal,
         headers,
+        proxy = false,
         timeout = DEFAULT_TIMEOUT,
         ttl = DEFAULT_TTL,
         badTtl = DEFAULT_BAD_TTL,
@@ -273,6 +274,7 @@ export function createSmartUrl(cfg) {
                 })(),
                 timeout,
                 signal,
+                ...(proxy ? {proxy} : {}),
                 validateStatus: () => true,
                 transformResponse: [(x) => x],
             });
@@ -407,6 +409,7 @@ export function createSmartUrl(cfg) {
             const resp = await req.get(target, {
                 headers: reqHeaders,
                 timeout,
+                ...(proxy ? {proxy} : {}),
                 // 与真实请求同一条链路（含代理环境），测出来的延迟才有参考价值
                 validateStatus: () => true,
                 transformResponse: [(x) => x],

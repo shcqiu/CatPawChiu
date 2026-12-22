@@ -36,6 +36,9 @@ const SOURCES = [
     DOMAIN('huban', '虎斑'),
     DOMAIN('xiaoban', '小班'),
     DOMAIN('mizhi', '蜜汁影视'),
+    DOMAIN('wz91', '91网址'),
+    DOMAIN('ai91', '91爱视频'),
+    DOMAIN('nai11', '11奶'),
     {
         key: 'haopian',
         name: '好片严选',

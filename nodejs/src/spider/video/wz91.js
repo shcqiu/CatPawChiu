@@ -1,9 +1,11 @@
-// 91网址（91wz4.life）—— HTML 正则抓取，含长视频与短视频两套路由。
-// 实测当前仅 Karing 3066 出口可达（直连失败），页面与分片均走 3066 优选 + HLS 代理预取。
+// 91网址（91wz4.life / 91wz.life 等 6 个镜像）—— HTML 正则抓取，含长视频与短视频两套路由。
+// 页面走多域名自动择优（仅 Karing 3066 出口可达，30min 记忆 + 慢了对冲 + 故障切换）；
+// 分片走 HLS 代理的出口自动测速择优 + 预取。
 // 站点成人向，与项目 GetAV 同类，仅做通用影视源接口适配。
 
 import {load} from 'cheerio';
-import {createExitFetcher, createHlsProxy} from '../../util/hls-proxy.js';
+import {createHlsProxy} from '../../util/hls-proxy.js';
+import {getSmart} from '../../website/jku88-domains.js';
 
 const KEY = 'wz91';
 const NAME = '91网址';
@@ -39,27 +41,32 @@ function clean(v) {
   return String(v ?? '').replace(/\s+/g, ' ').trim();
 }
 
-function abs(u) {
+function abs(u, base) {
   const s = clean(u);
   if (!s) return '';
   if (/^https?:\/\//i.test(s)) return s;
   if (s.startsWith('//')) return `https:${s}`;
-  return `${SITE}${s.startsWith('/') ? '' : '/'}${s}`;
+  const b = base || SITE;
+  return `${b}${s.startsWith('/') ? '' : '/'}${s}`;
 }
 
-const fetcher = createExitFetcher({headers: HEADERS, accept: HEADERS.Accept, allowDirect: false});
-
-async function getHtml(url) {
-  for (let i = 0; i < 2; i++) {
-    try {
-      const {data, status} = await fetcher.get(url, {timeout: 18000});
-      if (status === 200 && typeof data === 'string' && data.length > 200) return data;
-    } catch { /* retry */ }
-  }
-  return '';
+/** 所有页面请求走 smart-url：按真实延迟选最快镜像域名，慢了对冲、失败自动切换 */
+async function getHtml(inReq, path) {
+  const r = await getSmart(KEY).fetchPage(path, {
+    server: inReq?.server,
+    headers: {
+      'User-Agent': UA,
+      Accept: HEADERS.Accept,
+      'Accept-Language': HEADERS['Accept-Language'],
+      Referer: '@origin',
+    },
+    timeout: 12000,
+    hedgeAfter: 1500,
+  });
+  return {html: r.body, base: r.base};
 }
 
-function items(html) {
+function items(html, base) {
   const out = [];
   const seen = new Set();
   for (const m of html.matchAll(/href="(\/video\/play\/(\d+)-1-1\.html)"/g)) {
@@ -79,7 +86,7 @@ function items(html) {
     out.push({
       vod_id: vid,
       vod_name: clean(title) || vid,
-      vod_pic: abs(pic),
+      vod_pic: abs(pic, base),
       vod_remarks: clean(du?.[1]),
     });
   }
@@ -96,7 +103,7 @@ function items(html) {
     out.push({
       vod_id: vid,
       vod_name: clean(im[2]) || vid,
-      vod_pic: abs(im[1]),
+      vod_pic: abs(im[1], base),
       vod_remarks: clean(du?.[1]),
     });
   }
@@ -111,7 +118,7 @@ function items(html) {
     out.push({
       vod_id: vid,
       vod_name: clean(im[2]) || vid,
-      vod_pic: abs(im[1]),
+      vod_pic: abs(im[1], base),
       vod_remarks: clean(du?.[1]),
     });
   }
@@ -159,18 +166,19 @@ async function category(req) {
   const body = req?.body || {};
   const page = Math.max(1, Number(body.page || body.pg) || 1);
   const tid = String(body.id ?? body.tid ?? '11').trim() || '11';
-  const html = await getHtml(categoryUrl(tid, page));
+  const {html, base} = await getHtml(req, categoryUrl(tid, page));
   const pages = [...html.matchAll(pagePattern(tid))].map((m) => Number(m[1])).filter(Boolean);
   const pagecount = Math.max(page, ...(pages.length ? pages : [1]));
-  return {page, pagecount, limit: 40, total: 40 * pagecount, list: items(html)};
+  return {page, pagecount, limit: 40, total: 40 * pagecount, list: items(html, base)};
 }
 
 async function search(req) {
   const body = req?.body || {};
   const wd = clean(body.wd || body.key);
   if (!wd) return {page: 1, pagecount: 1, limit: 40, total: 0, list: []};
-  const html = await getHtml(`${SITE}/search/keyword/wd/${encodeURIComponent(wd)}.html`);
-  return {page: 1, pagecount: 1, limit: 40, total: items(html).length, list: items(html)};
+  const {html, base} = await getHtml(req, `/search/keyword/wd/${encodeURIComponent(wd)}.html`);
+  const list = items(html, base);
+  return {page: 1, pagecount: 1, limit: 40, total: list.length, list};
 }
 
 async function detail(req) {
@@ -178,17 +186,19 @@ async function detail(req) {
   const ids = (Array.isArray(raw) ? raw : [raw]).map((x) => String(x ?? '').trim()).filter(Boolean);
   const out = [];
   for (const id of ids) {
-    let html = '';
+    let html = '', base = SITE;
     let name = '', pic = '';
     if (id.startsWith('s')) {
-      html = await getHtml(`${SITE}/short/video/id/${id.slice(1)}.html`);
+      const r = await getHtml(req, `/short/video/id/${id.slice(1)}.html`);
+      html = r.html; base = r.base;
       if (html) {
         const $ = load(html);
         name = clean($('h1').first().text());
         pic = clean($('meta[property="og:image"]').attr('content'));
       }
     } else {
-      html = await getHtml(`${SITE}/video/play/${id}-1-1.html`);
+      const r = await getHtml(req, `/video/play/${id}-1-1.html`);
+      html = r.html; base = r.base;
       if (html) {
         const $ = load(html);
         name = clean($('h1').first().text());
@@ -196,14 +206,19 @@ async function detail(req) {
       }
       // 新模板：/video/play/ 无 m3u8 时走 /video/detail/ 并从 JSON-LD 找播放页
       if (!extractM3u8(html)) {
-        const dhtml = await getHtml(`${SITE}/video/detail/${id}.html`);
-        if (dhtml) {
-          const $ = load(dhtml);
+        const d = await getHtml(req, `/video/detail/${id}.html`);
+        if (d.html) {
+          base = d.base;
+          const $ = load(d.html);
           if (!name) name = clean($('h1').first().text());
           if (!pic) pic = clean($('meta[property="og:image"]').attr('content'));
-          const target = /"WatchAction"[^}]*?"target":"([^"]+)"/.exec(dhtml);
+          const target = /"WatchAction"[^}]*?"target":"([^"]+)"/.exec(d.html);
           const playUrl = target ? target[1].replace(/\\\//g, '/') : '';
-          if (playUrl) html = await getHtml(playUrl) || html;
+          if (playUrl) {
+            const pr = await getHtml(req, playUrl);
+            html = pr.html || html;
+            if (pr.html) base = pr.base;
+          }
         }
       }
     }
@@ -212,7 +227,7 @@ async function detail(req) {
     out.push({
       vod_id: id,
       vod_name: name || id,
-      vod_pic: abs(pic),
+      vod_pic: abs(pic, base),
       vod_play_from: m3u8 ? '正片' : '',
       vod_play_url: m3u8 ? `正片$${m3u8}` : '',
     });
@@ -228,10 +243,10 @@ async function play(req, proxy) {
   return {parse: 0, url: '', header, message: '播放地址解析失败'};
 }
 
-async function test() {
+async function test(inReq) {
   try {
-    const html = await getHtml(`${SITE}/video/filtering/11-.html`);
-    const n = items(html).length;
+    const {html, base} = await getHtml(inReq, '/video/filtering/11-.html');
+    const n = items(html, base).length;
     return n ? {code: 0, msg: `91网址 OK（列表 ${n} 条）`} : {code: 1, msg: '91网址 列表为空，站点可能改版'};
   } catch (e) {
     return {code: 1, msg: e?.message || '91网址 检测失败'};

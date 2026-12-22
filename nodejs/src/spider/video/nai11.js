@@ -1,9 +1,11 @@
-// 11奶（hc2.34nai.sbs）—— MacCMS 风格 HTML 路由，播放页 mac_url=unescape(...) 给多线路 m3u8。
-// 实测当前仅 Karing 3066 出口可达，页面与分片均走 3066 优选 + HLS 代理预取。
+// 11奶（hc2.34nai.sbs 等 6 个镜像）—— MacCMS 风格 HTML 路由，播放页 mac_url=unescape(...) 给多线路 m3u8。
+// 页面走多域名自动择优（仅 Karing 3066 出口可达，30min 记忆 + 慢了对冲 + 故障切换）；
+// 分片走 HLS 代理的出口自动测速择优（3066/3067/3065 动态选最快 + 慢请求对冲 + 预取）。
 // 站点成人向，与项目 GetAV 同类，仅做通用影视源接口适配。
 
 import {load} from 'cheerio';
-import {createExitFetcher, createHlsProxy} from '../../util/hls-proxy.js';
+import {createHlsProxy} from '../../util/hls-proxy.js';
+import {getSmart} from '../../website/jku88-domains.js';
 
 const KEY = 'nai11';
 const NAME = '11奶';
@@ -28,27 +30,32 @@ function clean(v) {
   return String(v ?? '').replace(/\s+/g, ' ').trim();
 }
 
-function abs(u) {
+function abs(u, base) {
   const s = clean(u);
   if (!s) return '';
   if (/^https?:\/\//i.test(s)) return s;
   if (s.startsWith('//')) return `https:${s}`;
-  return `${SITE}${s.startsWith('/') ? '' : '/'}${s}`;
+  const b = base || SITE;
+  return `${b}${s.startsWith('/') ? '' : '/'}${s}`;
 }
 
-const fetcher = createExitFetcher({headers: HEADERS, accept: HEADERS.Accept, allowDirect: false});
-
-async function getHtml(url) {
-  for (let i = 0; i < 2; i++) {
-    try {
-      const {data, status} = await fetcher.get(url, {timeout: 18000});
-      if (status === 200 && typeof data === 'string' && data.length > 200) return data;
-    } catch { /* retry */ }
-  }
-  return '';
+/** 所有页面请求走 smart-url：按真实延迟选最快镜像域名，慢了对冲、失败自动切换 */
+async function getHtml(inReq, path) {
+  const r = await getSmart(KEY).fetchPage(path, {
+    server: inReq?.server,
+    headers: {
+      'User-Agent': UA,
+      Accept: HEADERS.Accept,
+      'Accept-Language': HEADERS['Accept-Language'],
+      Referer: '@origin',
+    },
+    timeout: 12000,
+    hedgeAfter: 1500,
+  });
+  return {html: r.body, base: r.base};
 }
 
-function items(html) {
+function items(html, base) {
   const out = [];
   const seen = new Set();
   for (const m of html.matchAll(/href="(\/vod\/(\d+)\/)"/g)) {
@@ -62,7 +69,7 @@ function items(html) {
     out.push({
       vod_id: vid,
       vod_name: clean(tm?.[1]) || vid,
-      vod_pic: abs(im[1]),
+      vod_pic: abs(im[1], base),
       vod_remarks: '',
     });
   }
@@ -100,19 +107,19 @@ async function category(req) {
   const body = req?.body || {};
   const page = Math.max(1, Number(body.page || body.pg) || 1);
   const tid = String(body.id ?? body.tid ?? '5').trim() || '5';
-  const html = await getHtml(`${SITE}/f/${encodeURIComponent(tid)}/${page}/`);
+  const {html, base} = await getHtml(req, `/f/${encodeURIComponent(tid)}/${page}/`);
   const pages = [...html.matchAll(new RegExp(`/f/${tid}/(\\d+)/`, 'g'))]
     .map((m) => Number(m[1])).filter(Boolean);
   const pagecount = Math.max(page, ...(pages.length ? pages : [1]));
-  return {page, pagecount, limit: 20, total: 20 * pagecount, list: items(html)};
+  return {page, pagecount, limit: 20, total: 20 * pagecount, list: items(html, base)};
 }
 
 async function search(req) {
   const body = req?.body || {};
   const wd = clean(body.wd || body.key);
   if (!wd) return {page: 1, pagecount: 1, limit: 20, total: 0, list: []};
-  const html = await getHtml(`${SITE}/index.php?m=vod-search-pg-1-wd-${encodeURIComponent(wd)}.html`);
-  const list = items(html);
+  const {html, base} = await getHtml(req, `/index.php?m=vod-search-pg-1-wd-${encodeURIComponent(wd)}.html`);
+  const list = items(html, base);
   return {page: 1, pagecount: 1, limit: 20, total: list.length, list};
 }
 
@@ -121,7 +128,7 @@ async function detail(req) {
   const ids = (Array.isArray(raw) ? raw : [raw]).map((x) => String(x ?? '').trim()).filter(Boolean);
   const out = [];
   for (const id of ids) {
-    const html = await getHtml(`${SITE}/vod/${id}/`);
+    const {html, base} = await getHtml(req, `/vod/${id}/`);
     if (!html) continue;
     const $ = load(html);
     const title = clean($('title').first().text());
@@ -132,7 +139,7 @@ async function detail(req) {
         .map((el) => $(el).attr('src') || '')
         .find((s) => /^https?:\/\//i.test(s) && /upload\/vod|poster/i.test(s)) || '');
     }
-    const phtml = await getHtml(`${SITE}/play/${id}/1/1/`);
+    const {html: phtml} = await getHtml(req, `/play/${id}/1/1/`);
     const lines = decodeMacUrl(phtml);
     let from = '', url = '';
     if (lines.length) {
@@ -146,7 +153,7 @@ async function detail(req) {
     out.push({
       vod_id: id,
       vod_name: name,
-      vod_pic: abs(pic),
+      vod_pic: abs(pic, base),
       vod_play_from: from,
       vod_play_url: url,
     });
@@ -162,10 +169,10 @@ async function play(req, proxy) {
   return {parse: 0, url: '', header, message: '播放地址解析失败'};
 }
 
-async function test() {
+async function test(inReq) {
   try {
-    const html = await getHtml(`${SITE}/f/5/1/`);
-    const n = items(html).length;
+    const {html, base} = await getHtml(inReq, '/f/5/1/');
+    const n = items(html, base).length;
     return n ? {code: 0, msg: `11奶 OK（列表 ${n} 条）`} : {code: 1, msg: '11奶 列表为空，站点可能改版'};
   } catch (e) {
     return {code: 1, msg: e?.message || '11奶 检测失败'};

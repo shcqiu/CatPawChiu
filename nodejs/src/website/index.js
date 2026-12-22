@@ -6,6 +6,7 @@ import muou from "./muou.js";
 import tianyi from "./tianyi.js";
 import wogg from "./wogg.js";
 import mizhi from "./mizhi.js";
+import jku88Domains from "./jku88-domains.js";
 import pan123 from "./pan123.js";
 import ali from "./ali.js";
 import baidu from "./baidu.js";
@@ -93,6 +94,7 @@ export default async function website(fastify) {
   fastify.register(tianyi, {prefix: '/tianyi'})
   fastify.register(wogg, {prefix: '/wogg'})
   fastify.register(mizhi, {prefix: '/mizhi'})
+  fastify.register(jku88Domains)
   fastify.register(pan123, {prefix: '/pan123'})
   fastify.register(ali, {prefix: '/ali'})
   fastify.register(baidu, {prefix: '/baidu'})
