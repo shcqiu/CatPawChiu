@@ -23,13 +23,13 @@ export const HIDE_SITE_KEYS = new Set([
   'nodejs_getav', 'nodejs_manko', 'nodejs_huangdou', 'nodejs_chengguo', 'nodejs_jinguoduanju',
 ]);
 
-/** 读取隐藏开关（服务端 DB，默认关闭） */
+/** 读取隐藏开关（服务端 DB，默认隐藏；只有显式设为 false 才显示） */
 export const getHideSensitive = async (server) => {
   try {
     const obj = await server.db.getObjectDefault('/sites', {});
-    return obj?.hideSensitive === true;
+    return obj?.hideSensitive !== false;
   } catch (e) {
-    return false;
+    return true;
   }
 };
 

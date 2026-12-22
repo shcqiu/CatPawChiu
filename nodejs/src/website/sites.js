@@ -37,9 +37,9 @@ export const setGroupOrder = async (server, order) => {
 export const getHideSensitive = async (server) => {
   try {
     const obj = await server.db.getObjectDefault(`/sites`, {})
-    return obj?.hideSensitive === true
+    return obj?.hideSensitive !== false
   } catch (e) {
-    return false
+    return true
   }
 }
 

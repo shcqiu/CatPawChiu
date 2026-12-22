@@ -28,6 +28,14 @@ const distConfig = path.join(root, 'dist', 'index.config.js');
 const require = createRequire(import.meta.url);
 
 /**
+ * 「陌上尘」隐藏开关默认开启：全新库 /config 会合法地少这 5 个源（下发层过滤），
+ * /full-config 仍是全量。校验两边一致性时先排除它们，避免误报导入事故。
+ */
+const HIDE_SITE_KEYS = new Set([
+  'nodejs_getav', 'nodejs_manko', 'nodejs_huangdou', 'nodejs_chengguo', 'nodejs_jinguoduanju',
+]);
+
+/**
  * 按 CommonJS 载入 dist 里的产物。
  *
  * 仓库 package.json 是 `"type": "module"`，直接 `require('dist/index.js')` 会被 Node
@@ -128,14 +136,14 @@ const main = async () => {
 
         const full = await getJson(`${base}/full-config`);
         const config = await getJson(`${base}/config`);
-        const fullSites = full?.video?.sites;
-        const configSites = config?.video?.sites;
-        if (!Array.isArray(fullSites) || !Array.isArray(configSites)) {
+        const fullSites = (full?.video?.sites || []).filter((s) => !HIDE_SITE_KEYS.has(s.key));
+        const configSites = (config?.video?.sites || []).filter((s) => !HIDE_SITE_KEYS.has(s.key));
+        if (!Array.isArray(full?.video?.sites) || !Array.isArray(config?.video?.sites)) {
             fail('/config 或 /full-config 没有返回 video.sites 数组');
             return;
         }
-        console.log(`· /full-config：${fullSites.length} 个视频源`);
-        console.log(`· /config     ：${configSites.length} 个视频源`);
+        console.log(`· /full-config：${fullSites.length} 个视频源（已排除 ${HIDE_SITE_KEYS.size} 个默认隐藏源）`);
+        console.log(`· /config     ：${configSites.length} 个视频源（已排除 ${HIDE_SITE_KEYS.size} 个默认隐藏源）`);
 
         if (!fullSites.length) {
             fail('/full-config 一个源都没有：站源注册失败，先看启动日志');

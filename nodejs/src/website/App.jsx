@@ -5460,7 +5460,7 @@ function App() {
 
   // 「陌上尘」按钮：隐藏/恢复 getav/manko/黄豆/橙果/禁果。
   // 开关存服务端 /sites/hideSensitive（配置中心展示 + 客户端 /config 下发同步隐藏）；localStorage 仅做首屏即时回显。
-  const [hideSensitive, setHideSensitive] = useState(() => localStorage.getItem('catpaw_hide_sensitive') === '1');
+  const [hideSensitive, setHideSensitive] = useState(() => localStorage.getItem('catpaw_hide_sensitive') !== '0');
   useEffect(() => {
     let alive = true
     http.get('/sites/hide-sensitive', {skipErrorToast: true})
@@ -5544,7 +5544,7 @@ function App() {
           <button type="button"
                   className={`brand-toggle ${hideSensitive ? 'off' : ''}`}
                   onClick={toggleHideSensitive}
-                  title={hideSensitive ? '点击恢复显示 getav / manko / 黄豆 / 橙果 / 禁果' : '点击隐藏 getav / manko / 黄豆 / 橙果 / 禁果'}
+                  title={hideSensitive ? undefined : '点击隐藏 getav / manko / 黄豆 / 橙果 / 禁果'}
                   aria-pressed={hideSensitive}>陌上尘</button>//CONFIG
         </div>
         <div className="brand-path">/ control / {activeGroup}</div>
