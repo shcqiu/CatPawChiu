@@ -8,6 +8,7 @@ import {getCache as getHuajuan} from './huajuan.js';
 import {getCache as getHuban} from './huban.js';
 import {getCache as getXiaoban} from './xiaoban.js';
 import {getUrls as getGying, forgetBase as forgetGying} from './gying.js';
+import {getCache as getMizhi} from './mizhi.js';
 import monitorSeed, {start as startMonitorSeed} from './monitor-seed.js';
 
 export const DOMAIN_SOURCES = {
@@ -20,6 +21,7 @@ export const DOMAIN_SOURCES = {
   xiaoban: { key: '小班', getUrls: getXiaoban, dbPath: '/domainSpeed/xiaoban' },
   // 观影：4 个同源镜像，择优逻辑自成一派（GET 首页 + 内容校验，不信 HEAD）
   gying: { key: '观影', getUrls: getGying, dbPath: '/gying/base', forget: (server) => forgetGying(server) },
+  mizhi: { key: '蜜汁影视', getUrls: getMizhi, dbPath: '/domainSpeed/mizhi' },
 };
 
 /** 除观影外的 9 个源都在 smart-url 里注册了实例；观影保留自己的 forgetBase */
