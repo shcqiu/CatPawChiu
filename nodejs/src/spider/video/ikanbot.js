@@ -23,9 +23,10 @@ import {TIMEOUT_LONG, TIMEOUT_NORMAL} from '../../util/timeouts.js';
 const BASE = 'https://www.ikanbot.com';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
 
+// 2026-12-22：详情页 /play/{id} 只要带 Referer 就返回 403，导致 e_token 拿不到、线路全丢。
+// 列表/首页带不带 Referer 都一样，getResN 接口也不挑 Referer，所以这里统一不发 Referer。
 const HEADERS = {
     'User-Agent': UA,
-    Referer: BASE + '/',
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
     'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
 };
@@ -291,7 +292,6 @@ async function detail(inReq, _out) {
         const api = `${BASE}/api/getResN?videoId=${encodeURIComponent(id)}&mtype=${encodeURIComponent(mtype)}&token=${encodeURIComponent(token)}`;
         const resp = await getJson(api, {
             headers: {
-                Referer: `${BASE}/play/${id}`,
                 Accept: 'application/json, text/javascript, */*; q=0.01',
                 'X-Requested-With': 'XMLHttpRequest',
             },

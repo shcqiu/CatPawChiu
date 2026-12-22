@@ -343,6 +343,12 @@ function mapPage(page, list) {
 function mapDetail(buffer, id) {
     const m = decodeMessage(buffer);
     const lines = [];
+    // 2026-12-22：站点下发的多数线路点了 loading failed。实测只有：
+    //   - 咕噜4K（source=newxfyun，url 前缀 xfy-，走自有解析，稳定）
+    //   - http 直链（如腾讯视频）
+    // 能真正出播放地址；其余（zijianm3u8/tocyyds/pylg/vod_1080/zy1080_01/PAN1，
+    // 以及 qsvip-/NBY- 等外部解析 API 当前已失效）点了必失败。这里只下发可播线路。
+    const canPlay = (u) => isHttp(u) || u.startsWith('xfy-');
 
     for (const group of allBytes(m, 75)) {
         const g = decodeMessage(group);
@@ -351,7 +357,7 @@ function mapDetail(buffer, id) {
         for (const raw of allBytes(g, 2)) {
             const e = decodeMessage(raw);
             const url = fieldText(e, 3);
-            if (!url) continue;
+            if (!url || !canPlay(url)) continue;
             let title = fieldText(e, 4);
             if (!title || /^\d+$/.test(title)) title = `第${title || fieldNum(e, 1) || episodes.length + 1}集`;
             const token = Buffer.from(JSON.stringify({url, source})).toString('base64url');
