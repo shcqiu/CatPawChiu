@@ -28,7 +28,7 @@ const distConfig = path.join(root, 'dist', 'index.config.js');
 const require = createRequire(import.meta.url);
 
 /**
- * 「陌上尘」隐藏开关默认开启：全新库 /config 会合法地少这 5 个源（下发层过滤），
+ * 「陌上尘」隐藏开关默认开启：全新库 /config 会合法地少「十八」分类的 12 个源（下发层过滤），
  * /full-config 仍是全量。校验两边一致性时先排除它们，避免误报导入事故。
  */
 const HIDE_SITE_KEYS = new Set([

@@ -33,10 +33,12 @@ export function normalizeGroupOrder(order) {
         out.push(g);
     }
     for (const g of SOURCE_GROUPS) {
-        if (!seen.has(g)) {
-            seen.add(g);
-            out.push(g);
-        }
+        if (seen.has(g)) continue;
+        seen.add(g);
+        // 新增分类（如「十八」）插在「其他」之前，保证 TG / 杂项仍排在末尾
+        const tail = out.indexOf('其他');
+        if (tail >= 0) out.splice(tail, 0, g);
+        else out.push(g);
     }
     return out;
 }

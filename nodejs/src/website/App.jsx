@@ -35,7 +35,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { SOURCE_GROUPS } from './source-groups.js';
+import { SOURCE_GROUPS, EIGHTEEN_KEYS } from './source-groups.js';
 import './App.less'
 import refreshImg from './assets/qrcode_refresh.jpg'
 import {typeGroupKey, typeGroupLabel, typeFromApi} from './site-type.js';
@@ -2592,7 +2592,12 @@ const normalizeGroupOrder = (order) => {
     out.push(g)
   }
   for (const g of SOURCE_GROUPS) {
-    if (!seen.has(g)) { seen.add(g); out.push(g) }
+    if (seen.has(g)) continue
+    seen.add(g)
+    // 新增分类（如「十八」）插在「其他」之前，与后端 site-order.js 一致
+    const tail = out.indexOf('其他')
+    if (tail >= 0) out.splice(tail, 0, g)
+    else out.push(g)
   }
   return out
 }
@@ -2761,14 +2766,12 @@ function SiteGroupZone({group, children, droppable = true}) {
 }
 
 /**
- * 「陌上尘」按钮一键隐藏的站源：仅控制配置中心站源列表的展示，
- * 不改动 dataSource / 不写 /sites/list，因此不影响客户端实际可用性与真实启用状态。
+ * 「陌上尘」按钮一键隐藏的站源：整个「十八」分类（含原 12 个 key 兜底）。
+ * 仅控制配置中心站源列表的展示，不改动 dataSource / 不写 /sites/list，
+ * 因此不影响客户端实际可用性与真实启用状态。
  */
-const HIDE_SITE_KEYS = new Set([
-  'nodejs_getav', 'nodejs_manko', 'nodejs_huangdou', 'nodejs_chengguo', 'nodejs_jinguoduanju',
-  'nodejs_xingmengasmr', 'nodejs_mizhi', 'nodejs_prshinezenx',
-  'nodejs_binafuren', 'nodejs_wz91', 'nodejs_ai91', 'nodejs_nai11',
-])
+const HIDE_SITE_KEYS = EIGHTEEN_KEYS
+const isHiddenSite = (s) => HIDE_SITE_KEYS.has(s?.key) || String(s?.group || '').trim() === '十八'
 
 function Sites({hideSensitive = false}) {
   const [dataSource, setDataSource] = useState([])
@@ -3380,9 +3383,9 @@ function Sites({hideSensitive = false}) {
   /** 分类标签 / 分区的展示顺序：默认 SOURCE_GROUPS，用户自定义后按保存的顺序 */
   const effectiveOrder = useMemo(() => normalizeGroupOrder(groupOrder), [groupOrder])
 
-  /** 展示用数据源：隐藏开关打开时剔掉指定站源；dataSource 本身不动，批量启停/保存仍用全集 */
+  /** 展示用数据源：隐藏开关打开时剔掉「十八」分类站源；dataSource 本身不动，批量启停/保存仍用全集 */
   const displayDataSource = useMemo(
-    () => (hideSensitive ? dataSource.filter(s => !HIDE_SITE_KEYS.has(s.key)) : dataSource),
+    () => (hideSensitive ? dataSource.filter(s => !isHiddenSite(s)) : dataSource),
     [dataSource, hideSensitive],
   )
 
@@ -5460,7 +5463,7 @@ function App() {
   };
   useEffect(() => { localStorage.setItem('catpaw_active_group', activeGroup); }, [activeGroup]);
 
-  // 「陌上尘」按钮：隐藏/恢复 getav/manko/黄豆/橙果/禁果。
+  // 「陌上尘」按钮：隐藏/恢复「十八」分类站源。
   // 开关存服务端 /sites/hideSensitive（配置中心展示 + 客户端 /config 下发同步隐藏）；localStorage 仅做首屏即时回显。
   const [hideSensitive, setHideSensitive] = useState(() => localStorage.getItem('catpaw_hide_sensitive') !== '0');
   useEffect(() => {
@@ -5478,7 +5481,7 @@ function App() {
     const next = !hideSensitive;
     setHideSensitive(next);
     localStorage.setItem('catpaw_hide_sensitive', next ? '1' : '0');
-    pushLog(next ? '站源展示：已隐藏 5 个指定源（含客户端）' : '站源展示：已恢复全部站源（含客户端）');
+    pushLog(next ? '站源展示：已隐藏「十八」分类（含客户端）' : '站源展示：已恢复「十八」分类（含客户端）');
     try {
       await http.put('/sites/hide-sensitive', {hideSensitive: next})
     } catch (e) {
@@ -5546,7 +5549,7 @@ function App() {
           <button type="button"
                   className={`brand-toggle ${hideSensitive ? 'off' : ''}`}
                   onClick={toggleHideSensitive}
-                  title={hideSensitive ? undefined : '点击隐藏 getav / manko / 黄豆 / 橙果 / 禁果 / 星梦ASMR / 蜜汁影视 / 怦然心动 / 碧娜夫人 / 91网址 / 91爱视频 / 11奶'}
+                  title={hideSensitive ? undefined : '点击隐藏「十八」分类站源'}
                   aria-pressed={hideSensitive}>陌上尘</button>//CONFIG
         </div>
         <div className="brand-path">/ control / {activeGroup}</div>

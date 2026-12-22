@@ -14,16 +14,17 @@
  * 所以同一份数据在两个接口里的顺序也一致。
  */
 import {sortByGroupOrder, tailGroups} from './site-order.js';
+import {EIGHTEEN_KEYS} from '../website/source-groups.js';
 
 /**
- * 「陌上尘」按钮一键隐藏的站源 key（配置中心 + 客户端「选择视频源」同步隐藏）。
+ * 「陌上尘」按钮一键隐藏的站源 key，与「十八」分类同源（配置中心 + 客户端「选择视频源」同步隐藏）。
  * 只是下发/展示层过滤：不改 /sites/list 的 enable，源本身依旧可用。
  */
-export const HIDE_SITE_KEYS = new Set([
-  'nodejs_getav', 'nodejs_manko', 'nodejs_huangdou', 'nodejs_chengguo', 'nodejs_jinguoduanju',
-  'nodejs_xingmengasmr', 'nodejs_mizhi', 'nodejs_prshinezenx',
-  'nodejs_binafuren', 'nodejs_wz91', 'nodejs_ai91', 'nodejs_nai11',
-]);
+export const HIDE_SITE_KEYS = EIGHTEEN_KEYS;
+
+/** 判定站源是否受「陌上尘」隐藏按钮控制：整个「十八」分类 + 原 12 个 key 兜底 */
+export const isHiddenSite = (site) =>
+  HIDE_SITE_KEYS.has(site?.key) || String(site?.group || '').trim() === '十八';
 
 /** 读取隐藏开关（服务端 DB，默认隐藏；只有显式设为 false 才显示） */
 export const getHideSensitive = async (server) => {
@@ -60,7 +61,7 @@ export function hoistSearchSites(sites) {
  * @param {Array} savedSites `/sites/list` 里保存的列表（含 enable/group/customName）
  * @param {Object} [options]
  * @param {boolean} [options.respectEnable=false] true 时跳过 `enable === false` 的源
- * @param {boolean} [options.hideSensitive=false] true 时跳过「陌上尘」按钮隐藏的 12 个源（仅 /config 下发）
+ * @param {boolean} [options.hideSensitive=false] true 时跳过「十八」分类（「陌上尘」按钮隐藏，仅 /config 下发）
  * @param {string[]} [options.groupOrder] 配置中心自定义的分组顺序；不传则用默认 SOURCE_GROUPS
  * @returns {Array} 排好序的站源数组
  */
@@ -73,7 +74,7 @@ export function buildVideoSiteList(sites, savedSites, {respectEnable = false, hi
         ? sortByGroupOrder(list, groupOrder)
         : tailGroups(sortByGroupOrder(list), ['其他']);
     if (!saved.length) {
-        const picked = hideSensitive ? all.filter((s) => !HIDE_SITE_KEYS.has(s.key)) : all;
+        const picked = hideSensitive ? all.filter((s) => !isHiddenSite(s)) : all;
         return byGroup(hoistSearchSites(picked));
     }
     const byKey = new Map(all.map((site) => [site.key, site]));
@@ -94,7 +95,7 @@ export function buildVideoSiteList(sites, savedSites, {respectEnable = false, hi
         if (!visited.has(site.key)) picked.push(site);
     }
     // 「陌上尘」隐藏开关：仅过滤下发列表，不动 enable / 保存列表
-    const finalPicked = hideSensitive ? picked.filter((s) => !HIDE_SITE_KEYS.has(s.key)) : picked;
+    const finalPicked = hideSensitive ? picked.filter((s) => !isHiddenSite(s)) : picked;
     return byGroup(hoistSearchSites(finalPicked));
 }
 

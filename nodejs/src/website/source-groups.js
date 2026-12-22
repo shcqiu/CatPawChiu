@@ -13,12 +13,13 @@
  *   搜索 —— 网盘搜索引擎
  *   音乐 —— type 30~39 的音乐源
  *   EMBY —— 媒体服务器（配置端「+ 添加 → Emby」，服务器都挂在这一个源下）
+ *   十八 —— 受配置中心「陌上尘」按钮统一控制隐藏的站源（整类随开关显隐）
  *   其他 —— Telegram 频道 / 群组类、站内配置与推送等杂项（固定排最后）
  *
  * 未登记的 key 一律落到「影视」（T4 / CMS 这类用户自填名称的动态源没有固定 key，
  * 也正好走这条兜底）。
  */
-export const SOURCE_GROUPS = ['网盘', '影视', '动漫', '短剧', '直播', '搜索', '音乐', 'EMBY', '其他'];
+export const SOURCE_GROUPS = ['网盘', '影视', '动漫', '短剧', '直播', '搜索', '音乐', 'EMBY', '十八', '其他'];
 
 const PAN = [
     // 本项目自建 / 网盘相关
@@ -51,8 +52,8 @@ const TG = ['tgchannel', 'tgsou', 'tgvideo'];
  */
 const OTHER = ['baseset', 'push', 'tingyoufm'];
 
-/** 竖屏短剧站：只收专门做短剧的源；红果短剧在上游 runtime 里的 key 就是 hongguo */
-const SHORT_DRAMA = ['hongguo', 'xingya', 'baoduanju', 'duanjuqimiao', 'manjuhuolong', 'jinguoduanju', 'huangdou', 'chengguo'];
+/** 竖屏短剧站：只收专门做短剧的源；红果短剧在上游 runtime 里的 key 就是 hongguo（禁果/黄豆/橙果已归「十八」） */
+const SHORT_DRAMA = ['hongguo', 'xingya', 'baoduanju', 'duanjuqimiao', 'manjuhuolong'];
 
 /** 媒体服务器（Emby）：添加的服务器都挂在这一个源下，单独成一类 */
 const EMBY = ['emby'];
@@ -70,6 +71,18 @@ const LIVE = ['kafei', 'live', 'douyu', 'huya', 'douyinlive', 'BiliLive', 'weish
 
 const MUSIC = [];
 
+/**
+ * 「十八」分类：整类受配置中心「陌上尘」按钮控制。
+ * 隐藏开关打开时，这个分类下的所有站源在配置页与客户端 /config 同步隐藏。
+ * 同时导出带 nodejs_ 前缀的 key 集合，供前后端隐藏逻辑复用（单一数据源）。
+ */
+const EIGHTEEN = [
+    'getav', 'manko', 'huangdou', 'chengguo', 'jinguoduanju',
+    'xingmengasmr', 'mizhi', 'prshinezenx',
+    'binafuren', 'wz91', 'ai91', 'nai11',
+];
+export const EIGHTEEN_KEYS = new Set(EIGHTEEN.map((k) => 'nodejs_' + k));
+
 const GROUP_MAP = {};
 for (const k of PAN) GROUP_MAP[k] = '网盘';
 for (const k of TG) GROUP_MAP[k] = '其他';
@@ -80,6 +93,7 @@ for (const k of SHORT_DRAMA) GROUP_MAP[k] = '短剧';
 for (const k of MUSIC) GROUP_MAP[k] = '音乐';
 for (const k of EMBY) GROUP_MAP[k] = 'EMBY';
 for (const k of ANIME) GROUP_MAP[k] = '动漫';
+for (const k of EIGHTEEN) GROUP_MAP[k] = '十八';
 
 /** 裸 key（去掉 nodejs_ 前缀）对应的分类 */
 export function groupOf(key) {
