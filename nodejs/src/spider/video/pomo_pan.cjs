@@ -373,6 +373,168 @@ function parseDetail(html, host, id) {
   };
 }
 
+// ---------------------------------------------------------------- 备用播放线路
+// 原站部分条目只有磁力、没有网盘分享，客户端不会把 magnet 当可播线路 → 表现为「没有播放接口」。
+// 这里在详情阶段按片名去其他站源找同片，把已经解析好的播放线路借过来；播放时按来源转发到对应
+// 站源的 /play，客户端拿到的仍是本站 /play 地址，无需任何改动。
+const FALLBACK_CACHE = new Map();
+const FALLBACK_TTL = 10 * 60 * 1000;
+const FALLBACK_ROUTES = new Map();
+const FALLBACK_SOURCES = ['pianku', 'tiantian_4k'];
+const SOURCE_LABEL = { pianku: '片库', tiantian_4k: '天天4K' };
+
+function normalizeTitle(s) {
+  return String(s == null ? '' : s)
+    .replace(/[\s:：·・\-—_()（）\[\]【】{}]/g, '')
+    .replace(/[！!？?，,。.、'"“”‘’]/g, '')
+    .toLowerCase();
+}
+
+function localApiBase(server) {
+  try {
+    const addr = typeof server?.address === 'function' ? server.address() : null;
+    const fromUrl = addr?.url ? new URL(addr.url) : null;
+    const port = Number(addr?.port) || Number(fromUrl?.port) || 9988;
+    return `http://127.0.0.1:${port}`;
+  } catch (_) {
+    return 'http://127.0.0.1:9988';
+  }
+}
+
+function postJson(url, body, timeout) {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body || {});
+    let u;
+    try { u = new URL(url); } catch (e) { return reject(e); }
+    const r = http.request(u, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(payload),
+      },
+      timeout: timeout || 12000,
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        if (res.statusCode < 200 || res.statusCode >= 300) return reject(new Error('HTTP ' + res.statusCode));
+        try { resolve(JSON.parse(text)); } catch (e) { reject(e); }
+      });
+      res.on('error', reject);
+    });
+    r.on('timeout', () => r.destroy(new Error('timeout')));
+    r.on('error', reject);
+    r.end(payload);
+  });
+}
+
+function matchTitle(a, b) {
+  const x = normalizeTitle(a);
+  const y = normalizeTitle(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const short = x.length <= y.length ? x : y;
+  const long = x.length <= y.length ? y : x;
+  if (long.indexOf(short) === -1) return false;
+  // 中文片名常常只有 3~4 个字（如「玻璃工人」），不能套英文片名的长度阈值
+  if (/[\u3400-\u9fff]/.test(short)) return short.length >= 3;
+  return short.length >= 6 && short.length / long.length >= 0.5;
+}
+
+function fallbackRouteKey(flag, id) {
+  return `${flag}\u0000${id}`;
+}
+
+function rememberFallbackRoutes(source, lines, urls) {
+  lines.forEach((f, i) => {
+    String(urls[i] || '').split('#').forEach((ep) => {
+      const text = String(ep);
+      const cut = text.indexOf('$');
+      const pid = cut > 0 ? text.slice(cut + 1) : text;
+      if (!pid) return;
+      FALLBACK_ROUTES.set(fallbackRouteKey(f, pid), { source, flag: f, id: pid });
+    });
+  });
+  // 只是详情→播放之间的短时映射，限制上限防止长时间运行后无限增长
+  if (FALLBACK_ROUTES.size > 3000) {
+    let n = FALLBACK_ROUTES.size - 3000;
+    for (const k of FALLBACK_ROUTES.keys()) {
+      if (n-- <= 0) break;
+      FALLBACK_ROUTES.delete(k);
+    }
+  }
+}
+
+async function playFallback(flag, id, server) {
+  const route = FALLBACK_ROUTES.get(fallbackRouteKey(flag, id));
+  if (!route) return null;
+  const base = localApiBase(server) + `/spider/${route.source}/3`;
+  try {
+    return await postJson(`${base}/play`, { flag: route.flag, id: route.id }, 30000);
+  } catch (e) {
+    return { parse: 0, url: [], error: `备用线路播放失败：${e?.message || e}` };
+  }
+}
+
+async function fallbackPlayLines(name, server) {
+  const key = normalizeTitle(name);
+  if (!key) return null;
+  const cached = FALLBACK_CACHE.get(key);
+  if (cached && Date.now() - cached.at < FALLBACK_TTL) {
+    if (cached.value) rememberFallbackRoutes(cached.value.source, cached.value.lines, cached.value.urls);
+    return cached.value;
+  }
+
+  const queries = [];
+  const push = (s) => {
+    const q = String(s == null ? '' : s).trim();
+    if (q.length >= 2 && !queries.includes(q)) queries.push(q);
+  };
+  push(name);
+  push(String(name || '').split(/[（(]/)[0]);
+  push(String(name || '').replace(/\s+[A-Za-z][\s\S]*$/, ''));
+  push(String(name || '').split(/[\s:：]/)[0]);
+
+  let value = null;
+  for (const source of FALLBACK_SOURCES) {
+    const base = localApiBase(server) + `/spider/${source}/3`;
+    for (const wd of queries) {
+      try {
+        const search = await postJson(`${base}/search`, { wd, page: 1 }, 10000);
+        const hits = Array.isArray(search?.list) ? search.list : [];
+        for (const hit of hits.slice(0, 3)) {
+          if (!matchTitle(name, hit?.vod_name)) continue;
+          try {
+            const detail = await postJson(`${base}/detail`, { id: hit.vod_id }, 18000);
+            const v = (detail?.list || [])[0];
+            const froms = String(v?.vod_play_from || '').split('$$$').filter(Boolean);
+            const urls = String(v?.vod_play_url || '').split('$$$');
+            const lines = [];
+            const playUrls = [];
+            froms.forEach((f, i) => {
+              if (!f || /磁力|magnet/i.test(f)) return;
+              const u = String(urls[i] || '').trim();
+              if (!u) return;
+              lines.push(f);
+              playUrls.push(u);
+            });
+            if (lines.length) {
+              value = { lines, urls: playUrls, source, label: SOURCE_LABEL[source] || source };
+              rememberFallbackRoutes(source, lines, playUrls);
+              break;
+            }
+          } catch (_) { /* 单条详情失败继续下一条 */ }
+        }
+      } catch (_) { /* 搜索失败继续下一个查询 */ }
+      if (value) break;
+    }
+    if (value) break;
+  }
+  FALLBACK_CACHE.set(key, { value, at: Date.now() });
+  return value;
+}
+
 module.exports = {
   meta: { key: 'pomo_pan', name: '原盘网盘', type: 3, searchable: 1, quickSearch: 1, filterable: 1 },
 
@@ -455,6 +617,23 @@ module.exports = {
         (out.notes || []).filter(Boolean).forEach((n) => notes.push(n));
       }
 
+      // 原站只有磁力、没有网盘分享时，客户端不会把 magnet 当可播线路（表现为「没有播放接口」）。
+      // 按片名去片库借同片的网盘线路，播放仍由本站 /play 分发，客户端无需改动。
+      if (!parsed.links.length && vod.vod_name) {
+        try {
+          const fb = await fallbackPlayLines(vod.vod_name, request.server);
+          if (fb) {
+            fb.lines.forEach((lineName, i) => {
+              lines.push(lineName);
+              urls.push(fb.urls[i] || '');
+            });
+            notes.push('备用播放线路来自' + (fb.label || fb.source));
+          }
+        } catch (e) {
+          console.warn('[pomo_pan] 片库补线路失败:', e?.message || e);
+        }
+      }
+
       // 磁力线路
       if (parsed.magnets.length) {
         const eps = parsed.magnets.map((m, i) => `磁力${i + 1}$${m}`).join('#');
@@ -484,6 +663,9 @@ module.exports = {
       const id = String(body.id || '');
       if (!id) return { parse: 0, url: '' };
       if (/^magnet:/i.test(id) || /^(https?:|ed2k:)/i.test(id)) return { parse: 0, url: id };
+      // 详情页从别的站源借来的线路：转发回原站源解析，避免 pan.play 不认识自定义线路名
+      const fallback = await playFallback(flagIn, id, request.server);
+      if (fallback) return fallback;
       if (!pan || typeof pan.play !== 'function') return { parse: 0, url: id };
       // 客户端标准契约是 {flag, id} 两个字段；潇洒包契约的 play(id) 需要「线路名$播放串」，
       // 这里把 flag 拼回去，否则 wrapper 解不出线路名 → 夸克等网盘线路拿不到地址
