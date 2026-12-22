@@ -86,6 +86,7 @@ export const DEFAULT_SITE_ORDER = [
     {key: 'nodejs_mycloud', group: '其他'},
     {key: 'nodejs_douyinlive'},
     {key: 'nodejs_BiliLive'},
+    {key: 'nodejs_weishi', customName: '卫视', group: '直播'},
     {key: 'nodejs_kafei'},
     {key: 'nodejs_duanjuqimiao', customName: '小猫'},
     {key: 'nodejs_manjuhuolong', customName: '小龙'},

@@ -66,7 +66,7 @@ const ANIME = ['dmghg'];
 const SEARCH = ['jjsou', 'quanpansou', 'pansou', 'mipan', 'wanpan'];
 
 // kafei（咖啡）在配置端归到「直播」区，跟随部署库
-const LIVE = ['kafei', 'live', 'douyu', 'huya', 'douyinlive', 'BiliLive'];
+const LIVE = ['kafei', 'live', 'douyu', 'huya', 'douyinlive', 'BiliLive', 'weishi'];
 
 const MUSIC = [];
 
