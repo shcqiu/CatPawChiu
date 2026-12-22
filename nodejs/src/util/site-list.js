@@ -16,6 +16,24 @@
 import {sortByGroupOrder, tailGroups} from './site-order.js';
 
 /**
+ * 「陌上尘」按钮一键隐藏的站源 key（配置中心 + 客户端「选择视频源」同步隐藏）。
+ * 只是下发/展示层过滤：不改 /sites/list 的 enable，源本身依旧可用。
+ */
+export const HIDE_SITE_KEYS = new Set([
+  'nodejs_getav', 'nodejs_manko', 'nodejs_huangdou', 'nodejs_chengguo', 'nodejs_jinguoduanju',
+]);
+
+/** 读取隐藏开关（服务端 DB，默认关闭） */
+export const getHideSensitive = async (server) => {
+  try {
+    const obj = await server.db.getObjectDefault('/sites', {});
+    return obj?.hideSensitive === true;
+  } catch (e) {
+    return false;
+  }
+};
+
+/**
  * 没有保存顺序时的初始排序：把「搜索」类源提到前部。
  *
  * 客户端「站源」页的分类标签按站源出现顺序收集，且只展示前几个；
@@ -40,10 +58,11 @@ export function hoistSearchSites(sites) {
  * @param {Array} savedSites `/sites/list` 里保存的列表（含 enable/group/customName）
  * @param {Object} [options]
  * @param {boolean} [options.respectEnable=false] true 时跳过 `enable === false` 的源
+ * @param {boolean} [options.hideSensitive=false] true 时跳过「陌上尘」按钮隐藏的 5 个源（仅 /config 下发）
  * @param {string[]} [options.groupOrder] 配置中心自定义的分组顺序；不传则用默认 SOURCE_GROUPS
  * @returns {Array} 排好序的站源数组
  */
-export function buildVideoSiteList(sites, savedSites, {respectEnable = false, groupOrder} = {}) {
+export function buildVideoSiteList(sites, savedSites, {respectEnable = false, hideSensitive = false, groupOrder} = {}) {
     const all = Array.isArray(sites) ? sites : [];
     const saved = (Array.isArray(savedSites) ? savedSites : []).filter((site) => site?.key);
     // 自定义分类顺序：按用户的顺序聚类，不再强制把「其他」挪到末尾（用户可能特意把它放前面）
@@ -52,7 +71,8 @@ export function buildVideoSiteList(sites, savedSites, {respectEnable = false, gr
         ? sortByGroupOrder(list, groupOrder)
         : tailGroups(sortByGroupOrder(list), ['其他']);
     if (!saved.length) {
-        return byGroup(hoistSearchSites(all));
+        const picked = hideSensitive ? all.filter((s) => !HIDE_SITE_KEYS.has(s.key)) : all;
+        return byGroup(hoistSearchSites(picked));
     }
     const byKey = new Map(all.map((site) => [site.key, site]));
     // visited 记录「保存列表里出现过的 key」：哪怕这条源已经失效或已停用，
@@ -71,7 +91,9 @@ export function buildVideoSiteList(sites, savedSites, {respectEnable = false, gr
     for (const site of all) {
         if (!visited.has(site.key)) picked.push(site);
     }
-    return byGroup(hoistSearchSites(picked));
+    // 「陌上尘」隐藏开关：仅过滤下发列表，不动 enable / 保存列表
+    const finalPicked = hideSensitive ? picked.filter((s) => !HIDE_SITE_KEYS.has(s.key)) : picked;
+    return byGroup(hoistSearchSites(finalPicked));
 }
 
 export default buildVideoSiteList;

@@ -30,6 +30,23 @@ export const setGroupOrder = async (server, order) => {
   await server.db.push(`/sites/groupOrder`, normalizeGroupOrder(order))
 }
 
+/**
+ * 「陌上尘」按钮的隐藏开关：存 /sites/hideSensitive，影响配置中心展示 + 客户端 /config 下发。
+ * 与 groupOrder 一样放在 /sites 对象里，随备份一起走。
+ */
+export const getHideSensitive = async (server) => {
+  try {
+    const obj = await server.db.getObjectDefault(`/sites`, {})
+    return obj?.hideSensitive === true
+  } catch (e) {
+    return false
+  }
+}
+
+export const setHideSensitive = async (server, value) => {
+  await server.db.push(`/sites/hideSensitive`, value === true)
+}
+
 export const removeGroupOrder = async (server) => {
   await server.db.delete(`/sites/groupOrder`)
 }
@@ -71,6 +88,17 @@ export default async function sites(fastify) {
   fastify.delete('/group-order', async (req, res) => {
     await removeGroupOrder(req.server)
     res.send({code: 0, data: {order: normalizeGroupOrder()}})
+  })
+
+  /** 隐藏开关：配置中心读写，客户端 /config 下发时同步过滤 */
+  fastify.get('/hide-sensitive', async (req, res) => {
+    res.send({code: 0, data: {hideSensitive: await getHideSensitive(req.server)}})
+  })
+
+  fastify.put('/hide-sensitive', async (req, res) => {
+    const value = req.body?.hideSensitive === true
+    await setHideSensitive(req.server, value)
+    res.send({code: 0, data: {hideSensitive: value}})
   })
 
   // 客户端「选择视频源」的顺序 = /config 的数组顺序 = /sites/list 顺序。

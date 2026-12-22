@@ -5458,14 +5458,31 @@ function App() {
   };
   useEffect(() => { localStorage.setItem('catpaw_active_group', activeGroup); }, [activeGroup]);
 
-  // 「陌上尘」按钮：点一下隐藏 getav/manko/黄豆/橙果/禁果，再点恢复。仅展示层，localStorage 持久化。
+  // 「陌上尘」按钮：隐藏/恢复 getav/manko/黄豆/橙果/禁果。
+  // 开关存服务端 /sites/hideSensitive（配置中心展示 + 客户端 /config 下发同步隐藏）；localStorage 仅做首屏即时回显。
   const [hideSensitive, setHideSensitive] = useState(() => localStorage.getItem('catpaw_hide_sensitive') === '1');
-  const toggleHideSensitive = () => setHideSensitive(prev => {
-    const next = !prev;
+  useEffect(() => {
+    let alive = true
+    http.get('/sites/hide-sensitive', {skipErrorToast: true})
+      .then(r => {
+        if (!alive || typeof r?.hideSensitive !== 'boolean') return
+        setHideSensitive(r.hideSensitive)
+        localStorage.setItem('catpaw_hide_sensitive', r.hideSensitive ? '1' : '0')
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, []);
+  const toggleHideSensitive = async () => {
+    const next = !hideSensitive;
+    setHideSensitive(next);
     localStorage.setItem('catpaw_hide_sensitive', next ? '1' : '0');
-    pushLog(next ? '站源展示：已隐藏 5 个指定源' : '站源展示：已恢复全部站源');
-    return next;
-  });
+    pushLog(next ? '站源展示：已隐藏 5 个指定源（含客户端）' : '站源展示：已恢复全部站源（含客户端）');
+    try {
+      await http.put('/sites/hide-sensitive', {hideSensitive: next})
+    } catch (e) {
+      message.error('隐藏开关保存失败，刷新后可能恢复');
+    }
+  };
 
   // 站源列表里点「需登录」→ 切到账号页（LoginCenter 自己会把页签切到「站源账号」）
   useEffect(() => {

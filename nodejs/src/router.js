@@ -15,7 +15,7 @@ import douyu, {configure as configureDouyu} from "./spider/video/douyu.js";
 import huya, {configure as configureHuya} from "./spider/video/huya.js";
 import douyinlive, {configure as configureDouyinLive} from "./spider/video/douyinlive.js";
 import bililive, {configure as configureBiliLive} from "./spider/video/bililive.js";
-import {getCache, getGroupOrder} from "./website/sites.js";
+import {getCache, getGroupOrder, getHideSensitive} from "./website/sites.js";
 import {getCache as getDanmuSetting, getAnimePref} from "./website/danmu.js";
 // 内置弹幕服务（移植 huangxd-/danmu_api）：/danmaku、/api/v2/*、/bili-danmu 都由这里挂上
 import {registerDanmuService, getDanmuServiceStatus, setDanmuServiceConfig, withBuiltinDanmuUrls} from "./danmu/service.js";
@@ -860,8 +860,10 @@ export default async function router(fastify, {db, config: serverConfig}) {
                  */
                 async function (_request, reply) {
                     const {config, savedSites, groupOrder} = await buildConfig()
-                    // 同一套逻辑，只是按保存列表里的 enable 过滤（停用的源不下发客户端）
-                    config.video.sites = buildVideoSiteList(config.video.sites, savedSites, {respectEnable: true, groupOrder})
+                    // 同一套逻辑，只是按保存列表里的 enable 过滤（停用的源不下发客户端）；
+                    // hideSensitive 由配置中心「陌上尘」按钮控制，同步隐藏那 5 个源（不改 enable）。
+                    const hideSensitive = await getHideSensitive(_request.server)
+                    config.video.sites = buildVideoSiteList(config.video.sites, savedSites, {respectEnable: true, hideSensitive, groupOrder})
                     // 用跨设备可达的对外地址，而不是写死 127.0.0.1（电视盒/手机上 127 指向设备自身）
                     const svcCfg = await getServiceConfig(_request.server).catch(() => ({}));
                     config.video.danmuSearchUrl = `${danmuInjectBase({service: svcCfg}, _request.server)}/website/danmu/fe`
