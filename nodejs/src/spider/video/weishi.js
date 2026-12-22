@@ -10,11 +10,13 @@
 // 关键：live_url_list[0].url 是 `https://huashijie.tv/live_resolve.php?src=<base64>`，
 // 它 302 跳转到 `https://live-dtocnc-cdn.ysp.cctv.cn/<长串>/2024078203.m3u8?...&revoi=<签名>`。
 // 只有跟到 CDN 直链，m3u8 里的相对 ts（自带签名 query）才能正确播放；且签名有时效，
-// 每次 /play 都现场取一次 302，不缓存。API 无台标图，vod_pic 留空交客户端兜底。
+// 每次 /play 都现场取一次 302，不缓存。API 无台标图，封面统一用用户提供的默认照片
+// （util/poster-asset.js 内嵌，经本源 /poster.jpg 下发），不再留空。
 //
 // 导出 {meta, api}，给「猫源」静态站源用。仅下发 web_playable=1 的 cate_id=8 频道。
 
 import axios from 'axios';
+import {defaultPosterHandler, defaultPosterUrl} from '../../util/poster-asset.js';
 
 const KEY = 'weishi';
 const NAME = '卫视';
@@ -74,6 +76,16 @@ function cleanText(value) {
   return String(value ?? '').replace(/<[^>]*>/g, '').trim();
 }
 
+// 站点 API 无台标图，统一用用户提供的默认封面（util/poster-asset.js 内嵌照片）
+const POSTER_PATH = '/poster.jpg';
+function posterOf(req) {
+  return defaultPosterUrl(req, POSTER_PATH) || 'poster.jpg';
+}
+function withPoster(item, req) {
+  const {group, ...rest} = item;
+  return {...rest, vod_pic: posterOf(req)};
+}
+
 /** 频道 -> 列表条目 */
 function mapChannel(item) {
   const id = Number(item?.live_id);
@@ -116,7 +128,7 @@ async function getChannels() {
   return channels;
 }
 
-async function home() {
+async function home(req) {
   try {
     await getCategories();
     const channels = await getChannels();
@@ -125,7 +137,7 @@ async function home() {
     return {
       class: CLASSES.map((c) => ({...c})),
       filters: Object.fromEntries(CLASSES.map((c) => [c.type_id, []])),
-      list: channels.slice(0, 20).map(({group, ...rest}) => rest),
+      list: channels.slice(0, 20).map((c) => withPoster(c, req)),
       total: cctv + ws,
     };
   } catch (e) {
@@ -142,7 +154,7 @@ async function category(req) {
   }
   try {
     const channels = await getChannels();
-    const list = channels.filter((c) => c.group === id).map(({group, ...rest}) => rest);
+    const list = channels.filter((c) => c.group === id).map((c) => withPoster(c, req));
     return {page, pagecount: page, limit: 20, total: list.length, list};
   } catch (e) {
     return {page, pagecount: page, limit: 20, total: 0, list: [], message: e?.message || '频道获取失败'};
@@ -158,7 +170,7 @@ async function search(req) {
     const channels = await getChannels();
     const list = channels
       .filter((c) => c.vod_name.toLowerCase().includes(wd) || String(c.vod_id) === wd)
-      .map(({group, ...rest}) => rest);
+      .map((c) => withPoster(c, req));
     return {page, pagecount: page, limit: 20, total: list.length, list};
   } catch (e) {
     return {page, pagecount: page, limit: 20, total: 0, list: [], message: e?.message || '搜索失败'};
@@ -181,7 +193,7 @@ async function detail(req) {
         return {
           vod_id: String(info.live_id ?? id),
           vod_name: group === 'cctv' ? (CCTV_NAMES[id] || info.live_name || '央視') : (info.live_name || '衛視'),
-          vod_pic: cleanText(info.live_pic),
+          vod_pic: posterOf(req),
           vod_remarks: info.live_status === 1 ? (group === 'cctv' ? '央視直播' : '衛視直播') : '未开播',
           vod_actor: group === 'cctv' ? '中国中央电视台' : '衛視',
           vod_director: '华视界',
@@ -257,5 +269,6 @@ export default {
     fastify.post('/search', search);
     fastify.post('/test', test);
     fastify.get('/test', test);
+    fastify.get('/poster.jpg', defaultPosterHandler);
   },
 };

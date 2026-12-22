@@ -9,9 +9,19 @@ export const DEFAULT_POSTER = Buffer.from(DEFAULT_POSTER_B64, 'base64');
 export function defaultPosterUrl(inReq, assetPath = '/poster.jpg') {
     try {
         const srv = inReq?.server;
-        const base = srv?.address?.().url || '';
+        let base = '';
+        try { base = srv?.address?.().url || ''; } catch { /* ignore */ }
         const prefix = srv?.prefix || '';
-        if (base && prefix) return `${base}${prefix}${assetPath}`;
+        // 有些 fastify 作用域里 request.server 是普通对象、没有 address()；
+        // 用请求 Host 兜底，保证下发的是客户端可访问的绝对地址（对剧透/123 等源文件同为增强）
+        if (!base) {
+            const host = inReq?.headers?.host;
+            if (host) {
+                const proto = inReq?.headers?.['x-forwarded-proto'] || 'http';
+                base = `${proto}://${host}`;
+            }
+        }
+        if (base) return `${base}${prefix}${assetPath}`;
     } catch { /* ignore */ }
     return '';
 }
