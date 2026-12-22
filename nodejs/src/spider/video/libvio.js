@@ -36,6 +36,13 @@ const CLASSES = [
 // 进程内状态：每个域名独立维护 cookie 罐 + 已验证标记
 const state = { base: BASES[0], cookies: new Map(), verified: false, filters: null };
 
+// 详情页没有在线/网盘线路时，按片名从其他站源借可播线路；播放时再转发回来源站。
+const FALLBACK_CACHE = new Map();
+const FALLBACK_ROUTES = new Map();
+const FALLBACK_TTL = 10 * 60 * 1000;
+const FALLBACK_SOURCES = ['pianku', 'tiantian_4k'];
+const SOURCE_LABEL = { pianku: '片库', tiantian_4k: '天天4K' };
+
 function cookieHeader() {
     return [...state.cookies.entries()].filter(([k, v]) => k && v).map(([k, v]) => `${k}=${v}`).join('; ');
 }
@@ -174,6 +181,138 @@ const abs = (p) => {
     if (p.startsWith('//')) return 'https:' + p;
     return state.base + (p.startsWith('/') ? p : '/' + p);
 };
+
+function normalizeFallbackTitle(s) {
+    return String(s == null ? '' : s)
+        .replace(/[\s:：·・\-—_()（）\[\]【】{}]/g, '')
+        .replace(/[！!？?，,。.、'"“”‘’]/g, '')
+        .toLowerCase();
+}
+
+function fallbackTitleMatch(a, b) {
+    const x = normalizeFallbackTitle(a);
+    const y = normalizeFallbackTitle(b);
+    if (!x || !y) return false;
+    if (x === y) return true;
+    const short = x.length <= y.length ? x : y;
+    const long = x.length <= y.length ? y : x;
+    if (long.indexOf(short) === -1) return false;
+    if (/[\u3400-\u9fff]/.test(short)) return short.length >= 3;
+    return short.length >= 6 && short.length / long.length >= 0.5;
+}
+
+function localApiBase(server) {
+    try {
+        const addr = typeof server?.address === 'function' ? server.address() : null;
+        const fromUrl = addr?.url ? new URL(addr.url) : null;
+        const port = Number(addr?.port) || Number(fromUrl?.port) || 9988;
+        return `http://127.0.0.1:${port}`;
+    } catch (_) {
+        return 'http://127.0.0.1:9988';
+    }
+}
+
+async function postJson(url, body, timeout) {
+    const res = await req.post(url, body, {
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        timeout: timeout || 12000,
+        validateStatus: () => true,
+    });
+    if (res.status < 200 || res.status >= 300) throw new Error('HTTP ' + res.status);
+    return typeof res.data === 'string' ? JSON.parse(res.data) : (res.data || {});
+}
+
+function fallbackRouteKey(flag, id) {
+    return `${flag}\u0000${id}`;
+}
+
+function rememberFallbackRoutes(source, lines, urls) {
+    lines.forEach((f, i) => {
+        String(urls[i] || '').split('#').forEach((ep) => {
+            const text = String(ep);
+            const cut = text.indexOf('$');
+            const pid = cut > 0 ? text.slice(cut + 1) : text;
+            if (!pid) return;
+            FALLBACK_ROUTES.set(fallbackRouteKey(f, pid), { source, flag: f, id: pid });
+        });
+    });
+    if (FALLBACK_ROUTES.size > 3000) {
+        let n = FALLBACK_ROUTES.size - 3000;
+        for (const k of FALLBACK_ROUTES.keys()) {
+            if (n-- <= 0) break;
+            FALLBACK_ROUTES.delete(k);
+        }
+    }
+}
+
+async function playFallback(flag, id, server) {
+    const route = FALLBACK_ROUTES.get(fallbackRouteKey(flag, id));
+    if (!route) return null;
+    const base = localApiBase(server) + `/spider/${route.source}/3`;
+    try {
+        return await postJson(`${base}/play`, { flag: route.flag, id: route.id }, 30000);
+    } catch (e) {
+        return { parse: 0, url: [], error: `备用线路播放失败：${e?.message || e}` };
+    }
+}
+
+async function fallbackPlayLines(name, server) {
+    const key = normalizeFallbackTitle(name);
+    if (!key) return null;
+    const cached = FALLBACK_CACHE.get(key);
+    if (cached && Date.now() - cached.at < FALLBACK_TTL) {
+        if (cached.value) rememberFallbackRoutes(cached.value.source, cached.value.lines, cached.value.urls);
+        return cached.value;
+    }
+
+    const queries = [];
+    const push = (s) => {
+        const q = String(s == null ? '' : s).trim();
+        if (q.length >= 2 && !queries.includes(q)) queries.push(q);
+    };
+    push(name);
+    push(String(name || '').split(/[（(]/)[0]);
+    push(String(name || '').replace(/\s+[A-Za-z][\s\S]*$/, ''));
+    push(String(name || '').split(/[\s:：]/)[0]);
+
+    let value = null;
+    for (const source of FALLBACK_SOURCES) {
+        const base = localApiBase(server) + `/spider/${source}/3`;
+        for (const wd of queries) {
+            try {
+                const search = await postJson(`${base}/search`, { wd, page: 1 }, 10000);
+                const hits = Array.isArray(search?.list) ? search.list : [];
+                for (const hit of hits.slice(0, 3)) {
+                    if (!fallbackTitleMatch(name, hit?.vod_name)) continue;
+                    try {
+                        const detailData = await postJson(`${base}/detail`, { id: hit.vod_id }, 18000);
+                        const v = (detailData?.list || [])[0];
+                        const froms = String(v?.vod_play_from || '').split('$$$').filter(Boolean);
+                        const urls = String(v?.vod_play_url || '').split('$$$');
+                        const lines = [];
+                        const playUrls = [];
+                        froms.forEach((f, i) => {
+                            if (!f || /磁力|magnet|提示/i.test(f)) return;
+                            const u = String(urls[i] || '').trim();
+                            if (!u || /未找到播放线路/.test(u)) return;
+                            lines.push(f);
+                            playUrls.push(u);
+                        });
+                        if (lines.length) {
+                            value = { lines, urls: playUrls, source, label: SOURCE_LABEL[source] || source };
+                            rememberFallbackRoutes(source, lines, playUrls);
+                            break;
+                        }
+                    } catch (_) { /* 单条详情失败继续下一条 */ }
+                }
+            } catch (_) { /* 搜索失败继续下一个查询 */ }
+            if (value) break;
+        }
+        if (value) break;
+    }
+    FALLBACK_CACHE.set(key, { value, at: Date.now() });
+    return value;
+}
 
 /** 列表页条目 */
 function parseList(html) {
@@ -349,8 +488,21 @@ async function detail(inReq) {
     }
 
     if (!froms.length) {
-        vod.vod_play_from = '提示';
-        vod.vod_play_url = '未找到播放线路$无';
+        // 立播部分条目既没有在线播放列表也没有网盘分享。旧代码下发「提示 / 未找到播放线路$无」，
+        // 客户端会把它当成一条可播线路显示，点了必然失败。这里按片名从片库/天天4K借线路。
+        try {
+            const fb = await fallbackPlayLines(vod.vod_name, inReq.server);
+            if (fb) {
+                froms.push(...fb.lines);
+                lines.push(...fb.urls);
+                vod.vod_remarks = clean((vod.vod_remarks ? vod.vod_remarks + ' · ' : '') + '备用播放线路来自' + (fb.label || fb.source));
+            }
+        } catch (e) {
+            console.warn('[libvio] 备用线路补位失败:', e?.message || e);
+        }
+    }
+    if (!froms.length) {
+        // 真的没有可播线路时不下发假线路，避免客户端显示一个永远点不开的「播放接口」
         return { list: [vod] };
     }
     vod.vod_play_from = froms.join('$$$');
@@ -379,6 +531,9 @@ async function playOnline(id) {
 
 async function play(inReq) {
     const id = String(inReq.body?.id || '');
+    const flag = String(inReq.body?.flag || '');
+    const fb = await playFallback(flag, id, inReq.server);
+    if (fb) return fb;
     if (id.startsWith(LIBVIO_PREFIX)) return playOnline(id);
     return panPlay(inReq);
 }
