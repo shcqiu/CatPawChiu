@@ -17,6 +17,8 @@ import douyinlive, {configure as configureDouyinLive} from "./spider/video/douyi
 import bililive, {configure as configureBiliLive} from "./spider/video/bililive.js";
 import weishi from "./spider/video/weishi.js";
 import xingmengasmr from "./spider/video/xingmengasmr.js";
+import mizhi from "./spider/video/mizhi.js";
+import prshinezenx from "./spider/video/prshinezenx.js";
 import {getCache, getGroupOrder, getHideSensitive} from "./website/sites.js";
 import {getCache as getDanmuSetting, getAnimePref} from "./website/danmu.js";
 // 内置弹幕服务（移植 huangxd-/danmu_api）：/danmaku、/api/v2/*、/bili-danmu 都由这里挂上
@@ -154,7 +156,7 @@ let spiderCache = null;
 let spiderCacheAt = 0;
 
 const buildSpiders = async (server) => {
-    const spiders = [douban, mogg, wogg, tgchannel, tgsou, baseset, push, gying, douyu, huya, douyinlive, bililive, weishi, xingmengasmr, ikanbot, mipan, pansou, haopian, wanpan, rebo, baoduanju, jjsou, girigiri, tingyoufm, woniu,
+    const spiders = [douban, mogg, wogg, tgchannel, tgsou, baseset, push, gying, douyu, huya, douyinlive, bililive, weishi, xingmengasmr, mizhi, prshinezenx, ikanbot, mipan, pansou, haopian, wanpan, rebo, baoduanju, jjsou, girigiri, tingyoufm, woniu,
         dkafei, dquanpansou, d123ypzysq, dresou, djianpian, dxingya, dhanju, danich, ddbku, dhanxiaoquan, dciyuancheng, dczzy, ddashixiong, ddoubi, dxifannext, dzhuiju, dguazi, djuzhi, ddmghg, gyweb, dongpian, libvio, jinpai, dduanjuqimiao, dmanjuhuolong,
         ...niuer4k,
         jinguoduanju, huangdou, chengguo, fenzhu, mengtaiqi, xiaopingguo, gulu, getav, manko,
