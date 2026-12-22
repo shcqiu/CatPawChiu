@@ -2760,7 +2760,15 @@ function SiteGroupZone({group, children, droppable = true}) {
   )
 }
 
-function Sites() {
+/**
+ * 「陌上尘」按钮一键隐藏的站源：仅控制配置中心站源列表的展示，
+ * 不改动 dataSource / 不写 /sites/list，因此不影响客户端实际可用性与真实启用状态。
+ */
+const HIDE_SITE_KEYS = new Set([
+  'nodejs_getav', 'nodejs_manko', 'nodejs_huangdou', 'nodejs_chengguo', 'nodejs_jinguoduanju',
+])
+
+function Sites({hideSensitive = false}) {
   const [dataSource, setDataSource] = useState([])
   const [editSite, setEditSite] = useState(null)
   const [domainInfo, setDomainInfo] = useState({})
@@ -3370,13 +3378,19 @@ function Sites() {
   /** 分类标签 / 分区的展示顺序：默认 SOURCE_GROUPS，用户自定义后按保存的顺序 */
   const effectiveOrder = useMemo(() => normalizeGroupOrder(groupOrder), [groupOrder])
 
+  /** 展示用数据源：隐藏开关打开时剔掉指定站源；dataSource 本身不动，批量启停/保存仍用全集 */
+  const displayDataSource = useMemo(
+    () => (hideSensitive ? dataSource.filter(s => !HIDE_SITE_KEYS.has(s.key)) : dataSource),
+    [dataSource, hideSensitive],
+  )
+
   /**
    * 分区：按分类 = 网盘 / 影视 / 短剧 / 直播 / 搜索 / 音乐 / EMBY / 其他（顺序可在标签栏自定义）；
    * 按类型 = type 字段升序。组内保持用户保存的顺序。
    */
   const groupedSites = useMemo(() => {
     const buckets = new Map(effectiveOrder.map(g => [g, []]))
-    dataSource.forEach(site => {
+    displayDataSource.forEach(site => {
       const g = groupMode === 'type' ? typeGroupKey(site) : (site.group || '影视')
       if (!buckets.has(g)) buckets.set(g, [])
       buckets.get(g).push(site)
@@ -3394,17 +3408,17 @@ function Sites() {
     return [...buckets.entries()]
       .filter(([, items]) => items.length)
       .sort((a, b) => rank(a[0]) - rank(b[0]))
-  }, [dataSource, groupMode, effectiveOrder])
+  }, [displayDataSource, groupMode, effectiveOrder])
 
   /** 分组标签的数量统计 */
   const groupCounts = useMemo(() => {
     const m = {}
-    dataSource.forEach(site => {
+    displayDataSource.forEach(site => {
       const g = groupMode === 'type' ? typeGroupKey(site) : (site.group || '影视')
       m[g] = (m[g] || 0) + 1
     })
     return m
-  }, [dataSource, groupMode])
+  }, [displayDataSource, groupMode])
 
   const kw = search.trim().toLowerCase()
   const hitSite = (s) => !kw
@@ -3509,7 +3523,7 @@ function Sites() {
           </div>
           <div className="site-filter">
             {['all', ...(groupMode === 'type' ? groupedSites.map(([g]) => g) : effectiveOrder.filter(g => groupCounts[g]))].map(g => {
-              const n = g === 'all' ? dataSource.length : (groupCounts[g] || 0)
+              const n = g === 'all' ? displayDataSource.length : (groupCounts[g] || 0)
               return (
                 <button key={g}
                         className={`sf-tab ${groupFilter === g ? 'active' : ''}`}
@@ -5444,6 +5458,15 @@ function App() {
   };
   useEffect(() => { localStorage.setItem('catpaw_active_group', activeGroup); }, [activeGroup]);
 
+  // 「陌上尘」按钮：点一下隐藏 getav/manko/黄豆/橙果/禁果，再点恢复。仅展示层，localStorage 持久化。
+  const [hideSensitive, setHideSensitive] = useState(() => localStorage.getItem('catpaw_hide_sensitive') === '1');
+  const toggleHideSensitive = () => setHideSensitive(prev => {
+    const next = !prev;
+    localStorage.setItem('catpaw_hide_sensitive', next ? '1' : '0');
+    pushLog(next ? '站源展示：已隐藏 5 个指定源' : '站源展示：已恢复全部站源');
+    return next;
+  });
+
   // 站源列表里点「需登录」→ 切到账号页（LoginCenter 自己会把页签切到「站源账号」）
   useEffect(() => {
     const h = () => setActiveGroup('account')
@@ -5500,7 +5523,13 @@ function App() {
     <ConfigProvider theme={antdThemeConfig}>
     <div className={'container'}>
       <div className="app-header">
-        <div className="brand-mark">陌上尘//CONFIG</div>
+        <div className="brand-mark">
+          <button type="button"
+                  className={`brand-toggle ${hideSensitive ? 'off' : ''}`}
+                  onClick={toggleHideSensitive}
+                  title={hideSensitive ? '点击恢复显示 getav / manko / 黄豆 / 橙果 / 禁果' : '点击隐藏 getav / manko / 黄豆 / 橙果 / 禁果'}
+                  aria-pressed={hideSensitive}>陌上尘</button>//CONFIG
+        </div>
         <div className="brand-path">/ control / {activeGroup}</div>
         <div className="header-actions">
           <Button size="small" icon={<SyncOutlined/>}
@@ -5554,7 +5583,7 @@ function App() {
           {visitedGroups.has('site') && (
             <div style={{display: activeGroup === 'site' ? 'block' : 'none'}}>
               <h2 className="sr-only">站源</h2>
-              <Sites/>
+              <Sites hideSensitive={hideSensitive}/>
             </div>
           )}
           {visitedGroups.has('danmu') && (

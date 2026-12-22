@@ -2332,6 +2332,29 @@ body[data-color-scheme="aurora"]::before {
   font-weight: 700;
   flex-shrink: 0;
 }
+/* 「陌上尘」切换按钮：点一下隐藏/恢复 5 个指定站源，仅展示层 */
+.app-header .brand-mark .brand-toggle {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  font-weight: inherit;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.app-header .brand-mark .brand-toggle:hover {
+  background: var(--theme-input-bg);
+  border-color: var(--theme-border);
+}
+.app-header .brand-mark .brand-toggle.off {
+  color: var(--theme-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--theme-accent);
+}
 .app-header .brand-path {
   font-size: 11px;
   color: var(--theme-muted);
