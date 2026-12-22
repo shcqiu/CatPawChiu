@@ -79,7 +79,6 @@ var DEFAULT_SITE_ORDER = [
   { key: "nodejs_gulu", customName: "咕噜" },
   { key: "nodejs_yueyue", customName: "悦悦" },
   { key: "nodejs_bobo", customName: "波波" },
-  { key: "nodejs_yiyingshi", customName: "伊影" },
   { key: "nodejs_juxiafan", customName: "下饭" },
   { key: "nodejs_fengye4k", customName: "枫叶" },
   { key: "nodejs_hanxiaoquan", customName: "韩圈" },

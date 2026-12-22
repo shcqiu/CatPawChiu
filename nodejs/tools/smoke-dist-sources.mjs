@@ -45,7 +45,7 @@ for (let i = 0; i < 120; i++) {
 const cfg = await (await fetch(`${base}/config`)).json();
 const sites = cfg?.video?.sites || [];
 console.log('dist /config 源数', sites.length);
-for (const k of ['师兄', '粉猪', '蒙太奇', '苹果', '咕噜', '文采', '悦悦', '波波', '伊影', '下饭', '枫叶']) {
+for (const k of ['师兄', '粉猪', '蒙太奇', '苹果', '咕噜', '文采', '悦悦', '波波', '下饭', '枫叶']) {
     console.log('  ', k, '->', sites.filter((s) => String(s.name || '').includes(k)).map((s) => s.key).join(',') || '(无)');
 }
 
@@ -61,7 +61,7 @@ const call = async (key, action, body) => {
 };
 
 const KEYS = process.argv.slice(2).filter((x) => x && !x.startsWith('-'));
-const keys = KEYS.length ? KEYS : ['dashixiong', 'fenzhu', 'mengtaiqi', 'xiaopingguo', 'gulu', 'wencai', 'yueyue', 'bobo', 'yiyingshi', 'juxiafan', 'fengye4k'];
+const keys = KEYS.length ? KEYS : ['dashixiong', 'fenzhu', 'mengtaiqi', 'xiaopingguo', 'gulu', 'wencai', 'yueyue', 'bobo', 'juxiafan', 'fengye4k'];
 for (const key of keys) {
     const home = await call(key, 'home');
     const cls = home.j?.data?.class || home.j?.class || [];

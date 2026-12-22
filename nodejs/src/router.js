@@ -116,10 +116,9 @@ import xiaopingguo from "./spider/video/xiaopingguo.js";
 import gulu from "./spider/video/gulu.js";
 import getav from "./spider/video/getav.js";
 import manko from "./spider/video/manko.js";
-// 秒播系（2026-12-13 从「牛二」包移植）：悦悦 / 波波 / 枫叶 / 下饭 / 伊影（文采已移除）
+// 秒播系（2026-12-13 从「牛二」包移植）：悦悦 / 波波 / 枫叶 / 下饭（文采已移除）
 import yueyue from "./spider/video/yueyue.js";
 import bobo from "./spider/video/bobo.js";
-import yiyingshi from "./spider/video/yiyingshi.js";
 import juxiafan from "./spider/video/juxiafan.js";
 import fengye4k from "./spider/video/fengye4k.js";
 // 本地DB：把 <NODE_PATH>/dudb 下的 SQLite 文件当视频库（从 Lmentor 包移植）
@@ -157,7 +156,7 @@ const buildSpiders = async (server) => {
         dkafei, dquanpansou, d123ypzysq, dresou, djianpian, dxingya, dhanju, danich, ddbku, dhanxiaoquan, dciyuancheng, dczzy, ddashixiong, ddoubi, dxifannext, dzhuiju, dguazi, djuzhi, ddmghg, gyweb, dongpian, libvio, jinpai, dduanjuqimiao, dmanjuhuolong,
         ...niuer4k,
         jinguoduanju, huangdou, chengguo, fenzhu, mengtaiqi, xiaopingguo, gulu, getav, manko,
-        yueyue, bobo, yiyingshi, juxiafan, fengye4k, dudb, jsManagerSpider,
+        yueyue, bobo, juxiafan, fengye4k, dudb, jsManagerSpider,
         {meta: hongguo.meta, api: wrapApi(hongguo.api)}];
     // 直播源的中转地址 / AES 密钥 / 弹幕开关允许在 DB 里覆盖（/jsConfig/douyu、/jsConfig/huya、/jsConfig/douyinlive、/jsConfig/BiliLive）
     try {
