@@ -33,6 +33,7 @@ const require = createRequire(import.meta.url);
  */
 const HIDE_SITE_KEYS = new Set([
   'nodejs_getav', 'nodejs_manko', 'nodejs_huangdou', 'nodejs_chengguo', 'nodejs_jinguoduanju',
+  'nodejs_xingmengasmr', 'nodejs_mizhi', 'nodejs_prshinezenx',
 ]);
 
 /**

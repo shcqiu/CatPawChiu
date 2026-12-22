@@ -21,6 +21,7 @@ import {sortByGroupOrder, tailGroups} from './site-order.js';
  */
 export const HIDE_SITE_KEYS = new Set([
   'nodejs_getav', 'nodejs_manko', 'nodejs_huangdou', 'nodejs_chengguo', 'nodejs_jinguoduanju',
+  'nodejs_xingmengasmr', 'nodejs_mizhi', 'nodejs_prshinezenx',
 ]);
 
 /** 读取隐藏开关（服务端 DB，默认隐藏；只有显式设为 false 才显示） */
@@ -58,7 +59,7 @@ export function hoistSearchSites(sites) {
  * @param {Array} savedSites `/sites/list` 里保存的列表（含 enable/group/customName）
  * @param {Object} [options]
  * @param {boolean} [options.respectEnable=false] true 时跳过 `enable === false` 的源
- * @param {boolean} [options.hideSensitive=false] true 时跳过「陌上尘」按钮隐藏的 5 个源（仅 /config 下发）
+ * @param {boolean} [options.hideSensitive=false] true 时跳过「陌上尘」按钮隐藏的 8 个源（仅 /config 下发）
  * @param {string[]} [options.groupOrder] 配置中心自定义的分组顺序；不传则用默认 SOURCE_GROUPS
  * @returns {Array} 排好序的站源数组
  */

@@ -2766,6 +2766,7 @@ function SiteGroupZone({group, children, droppable = true}) {
  */
 const HIDE_SITE_KEYS = new Set([
   'nodejs_getav', 'nodejs_manko', 'nodejs_huangdou', 'nodejs_chengguo', 'nodejs_jinguoduanju',
+  'nodejs_xingmengasmr', 'nodejs_mizhi', 'nodejs_prshinezenx',
 ])
 
 function Sites({hideSensitive = false}) {
@@ -5544,7 +5545,7 @@ function App() {
           <button type="button"
                   className={`brand-toggle ${hideSensitive ? 'off' : ''}`}
                   onClick={toggleHideSensitive}
-                  title={hideSensitive ? undefined : '点击隐藏 getav / manko / 黄豆 / 橙果 / 禁果'}
+                  title={hideSensitive ? undefined : '点击隐藏 getav / manko / 黄豆 / 橙果 / 禁果 / 星梦ASMR / 蜜汁影视 / 怦然心动'}
                   aria-pressed={hideSensitive}>陌上尘</button>//CONFIG
         </div>
         <div className="brand-path">/ control / {activeGroup}</div>

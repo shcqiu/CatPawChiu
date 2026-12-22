@@ -865,7 +865,7 @@ export default async function router(fastify, {db, config: serverConfig}) {
                 async function (_request, reply) {
                     const {config, savedSites, groupOrder} = await buildConfig()
                     // 同一套逻辑，只是按保存列表里的 enable 过滤（停用的源不下发客户端）；
-                    // hideSensitive 由配置中心「陌上尘」按钮控制，同步隐藏那 5 个源（不改 enable）。
+                    // hideSensitive 由配置中心「陌上尘」按钮控制，同步隐藏那 8 个源（不改 enable）。
                     const hideSensitive = await getHideSensitive(_request.server)
                     config.video.sites = buildVideoSiteList(config.video.sites, savedSites, {respectEnable: true, hideSensitive, groupOrder})
                     // 用跨设备可达的对外地址，而不是写死 127.0.0.1（电视盒/手机上 127 指向设备自身）
