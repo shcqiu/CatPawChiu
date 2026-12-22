@@ -10,11 +10,14 @@
 //
 // 多域名自动择优：走 website/mizhi.js 的 smart-url（GET 分类页 + 内容校验 +
 // 30min DB 记忆 + 慢了对冲 + 故障切换），配置中心 /domain-speed/mizhi 可查看/重测/固定。
-// 播放 m3u8 在 hsm3.hwzcfz.com，分片跨 CDN（dpew.erlgnf.com）偶发要求 Referer
-// 为视频 CDN 域名，故 play 下发的 header.Referer 取 m3u8 的 origin。
+// 播放 m3u8 与分片分散在多个 CDN（ergeirfmdfas.com / hsm3.hwzcfz.com /
+// dpew.erlgnf.com / tsbfask.com:65），故 play 下发本服务 /hls 代理：
+// 展开 master + 分片与 key 全部经 /hls-media 带源站 Referer 抓取，客户端只连本地。
 // 站点成人向，与项目 GetAV 同类，仅做通用影视源接口适配。
 
 import {load} from 'cheerio';
+import req from '../../util/req.js';
+import {assertSafeUrl} from '../../util/safe-url.js';
 import {smart} from '../../website/mizhi.js';
 
 const KEY = 'mizhi';
@@ -172,7 +175,141 @@ async function detail(inReq) {
   return {list: out};
 }
 
-/** 播放页 player_aaaa JSON 取 url */
+// ─── 服务端 HLS 全链路代理 ────────────────────────────────────────────────
+// 本源 m3u8 是 master + 根相对子 playlist，分片/密钥分散在多个 CDN
+// （ergeirfmdfas.com / hsm3.hwzcfz.com / dpew.erlgnf.com / tsbfask.com:65），
+// 播放器直连时偶发 403 / CORS / 非标准端口 / 超起播超时 → loading failed。
+// 代理把 master 展开成单一子 playlist，并把每个分片与 key 都改写到本服务，
+// 统一带源站 Referer 抓取；客户端只需请求本地 127.0.0.1 的单一 URL。
+
+function reqOrigin(inReq) {
+  const h = inReq?.headers || {};
+  const proto = String(h['x-forwarded-proto'] || 'http').split(',')[0].trim() || 'http';
+  const host = String(h.host || '127.0.0.1:9988').split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+function urlOrigin(u) {
+  try {
+    const x = new URL(String(u));
+    return `${x.protocol}//${x.host}/`;
+  } catch { return ''; }
+}
+
+function mediaProxyUrl(origin, target, ref) {
+  return `${origin}/spider/mizhi/3/hls-media?url=${encodeURIComponent(target)}&ref=${encodeURIComponent(ref)}`;
+}
+
+async function fetchUpstream(url, ref, extra = {}) {
+  await assertSafeUrl(url, {allowPrivate: true, allowLoopback: false});
+  const headers = {
+    'User-Agent': UA,
+    Accept: '*/*',
+    ...(ref ? {Referer: ref} : {}),
+    ...(extra.headers || {}),
+  };
+  let lastErr;
+  for (let i = 0; i < 2; i++) {
+    try {
+      const r = await req.get(url, {
+        headers: i === 0 ? headers : {...headers, Referer: urlOrigin(url)},
+        timeout: extra.timeout || 15000,
+        responseType: extra.responseType || 'text',
+        validateStatus: (s) => s >= 200 && s < 400,
+        transformResponse: extra.responseType === 'arraybuffer' ? undefined : [(x) => x],
+      });
+      return r;
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr;
+}
+
+/** 展开 master 并把所有子 m3u8 / 分片 / key 改写成服务端代理地址 */
+async function hlsHandler(inReq, reply) {
+  const raw = String(inReq?.query?.url || '').trim();
+  if (!raw) return reply.code(400).send('missing url');
+  let m3u8Url = raw;
+  try { await assertSafeUrl(m3u8Url, {allowPrivate: true, allowLoopback: false}); }
+  catch { return reply.code(400).send('blocked url'); }
+  const ref = String(inReq?.query?.ref || '').trim() || urlOrigin(m3u8Url);
+  const origin = reqOrigin(inReq);
+
+  try {
+    let text = String((await fetchUpstream(m3u8Url, ref)).data || '');
+    if (!text.includes('#EXTM3U')) return reply.code(502).send('invalid playlist');
+    // master playlist：取第一条子流展开，避免客户端再处理根相对路径
+    if (/#EXT-X-STREAM-INF/i.test(text)) {
+      const lines = text.replace(/\r\n/g, '\n').split('\n');
+      let sub = '';
+      for (let i = 0; i < lines.length; i++) {
+        if (/^#EXT-X-STREAM-INF/i.test(lines[i])) {
+          for (let j = i + 1; j < lines.length; j++) {
+            const t = lines[j].trim();
+            if (t && !t.startsWith('#')) { sub = new URL(t, m3u8Url).toString(); break; }
+          }
+          if (sub) break;
+        }
+      }
+      if (!sub) return reply.code(502).send('no variant stream');
+      text = String((await fetchUpstream(sub, ref)).data || '');
+      m3u8Url = sub;
+    }
+    const out = [];
+    for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+      const t = line.trim();
+      if (!t) continue;
+      if (t.startsWith('#')) {
+        out.push(line.replace(/URI="([^"]+)"/i, (_all, uri) => {
+          let abs;
+          try { abs = new URL(uri, m3u8Url).toString(); } catch { return _all; }
+          return `URI="${mediaProxyUrl(origin, abs, ref)}"`;
+        }));
+      } else {
+        let abs;
+        try { abs = new URL(t, m3u8Url).toString(); } catch { continue; }
+        out.push(mediaProxyUrl(origin, abs, ref));
+      }
+    }
+    if (out[0] !== '#EXTM3U') out.unshift('#EXTM3U');
+    return reply
+      .header('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8')
+      .header('Access-Control-Allow-Origin', '*')
+      .header('Cache-Control', 'public, max-age=15')
+      .send(out.join('\n'));
+  } catch (e) {
+    console.warn('[mizhi.hls] failed:', e?.message || e);
+    return reply.code(502).send('upstream failed');
+  }
+}
+
+/** 分片 / AES key 透传代理 */
+async function hlsMediaHandler(inReq, reply) {
+  const raw = String(inReq?.query?.url || '').trim();
+  const ref = String(inReq?.query?.ref || '').trim();
+  if (!raw) return reply.code(400).send('missing url');
+  try { await assertSafeUrl(raw, {allowPrivate: true, allowLoopback: false}); }
+  catch { return reply.code(400).send('blocked url'); }
+  const range = inReq?.headers?.range;
+  try {
+    const r = await fetchUpstream(raw, ref, {
+      responseType: 'arraybuffer',
+      timeout: 20000,
+      headers: range ? {Range: range} : {},
+    });
+    const ct = r.headers?.['content-type'] || 'application/octet-stream';
+    reply
+      .header('Content-Type', ct)
+      .header('Access-Control-Allow-Origin', '*')
+      .header('Accept-Ranges', 'bytes');
+    if (r.headers?.['content-range']) reply.header('Content-Range', r.headers['content-range']);
+    return reply.send(Buffer.from(r.data));
+  } catch (e) {
+    console.warn('[mizhi.hls-media] failed:', e?.message || e);
+    return reply.code(502).send('upstream failed');
+  }
+}
+
+/** 播放页 player_aaaa JSON 取 url，并包装成本服务 HLS 代理 */
 async function play(inReq) {
   const body = inReq?.body || {};
   const raw = String(body.id ?? '').trim();
@@ -202,12 +339,13 @@ async function play(inReq) {
     if (m) url = m[1].replace(/\\\//g, '/');
   }
   if (!url) return {parse: 0, url: '', header, message: '播放地址解析失败'};
-  // 分片 CDN 要求 Referer 为视频 CDN 域名（站点域名偶发 403）
-  try {
-    const u = new URL(url);
-    header.Referer = `${u.origin}/`;
-  } catch { /* keep site base */ }
-  return {parse: 0, url, header};
+  // 全部走服务端 HLS 代理：展开 master + 分片/key 统一带源站 Referer 取，
+  // 客户端无需处理跨域/Referer/非标准端口，直接播本地单一 URL
+  return {
+    parse: 0,
+    url: `${reqOrigin(inReq)}/spider/mizhi/3/hls?url=${encodeURIComponent(url)}`,
+    header: {'User-Agent': UA},
+  };
 }
 
 async function test(inReq) {
@@ -227,5 +365,7 @@ export default {
     fastify.post('/search', search);
     fastify.post('/test', test);
     fastify.get('/test', test);
+    fastify.get('/hls', hlsHandler);
+    fastify.get('/hls-media', hlsMediaHandler);
   },
 };
