@@ -10,6 +10,8 @@
  * 站点地址支持 DB 覆盖：/<key>/url，未配置时用牛二当前默认值。
  */
 import crypto from 'node:crypto';
+import jpeg from 'jpeg-js';
+import {PNG as PngJs} from 'pngjs';
 import {load} from 'cheerio';
 import {we} from './niuer-kit.js';
 import {R0, Pe, u0, v0, x0, A0, Jn, Dn, ea, Um0} from './niuer-kit.js';
@@ -924,6 +926,58 @@ function solvePkPow(challenge) {
     }
     throw new Error('POW_TIMEOUT');
 }
+
+/**
+ * 滑块拼图自动求解（站点 2026-12 起把人机验证从 pow 升级为 slider）。
+ * 纯 JS 实现：jpeg-js 解背景、pngjs 解拼图块，用归一化互相关(NCC)在背景上找缺口横坐标。
+ * 只在拼图块「内部实心像素」上做匹配（alpha>240 且四邻域也实心），避开边缘阴影噪声。
+ * 得到 x 后构造一条先快后慢、带轻微抖动的拖动轨迹，模拟真人拖动。
+ */
+function solvePkSlider(challenge) {
+    const dataUrl = (u) => Buffer.from(String(u || '').split(',')[1] || '', 'base64');
+    const bg = jpeg.decode(dataUrl(challenge?.bg), {useTArray: true, formatAsRGBA: false});
+    const piece = PngJs.sync.read(dataUrl(challenge?.piece));
+    const W = bg.width, PW = piece.width, PH = piece.height;
+    const bp = (x, y, c) => bg.data[(y * W + x) * 3 + c];
+    const pp = (x, y, c) => piece.data[(y * PW + x) * 4 + c];
+    // 拼图块内部实心像素（亮度），避开半透明边缘
+    const pts = [];
+    for (let y = 2; y < PH - 2; y++) {
+        for (let x = 2; x < PW - 2; x++) {
+            if (pp(x, y, 3) < 240 || pp(x - 2, y, 3) < 240 || pp(x + 2, y, 3) < 240
+                || pp(x, y - 2, 3) < 240 || pp(x, y + 2, 3) < 240) continue;
+            pts.push([x, y, (pp(x, y, 0) + pp(x, y, 1) + pp(x, y, 2)) / 3]);
+        }
+    }
+    if (!pts.length) throw new Error('滑块拼图无有效像素');
+    let best = {x: 0, s: -Infinity};
+    for (let ox = 0; ox <= W - PW; ox++) {
+        let sa = 0, sb = 0, sab = 0, na = 0, nb = 0;
+        for (const [x, y, a] of pts) {
+            const b = (bp(ox + x, y, 0) + bp(ox + x, y, 1) + bp(ox + x, y, 2)) / 3;
+            sa += a * a; sb += b * b; sab += a * b; na += a; nb += b;
+        }
+        const n = pts.length;
+        const cov = sab / n - (na / n) * (nb / n);
+        const va = sa / n - (na / n) ** 2;
+        const vb = sb / n - (nb / n) ** 2;
+        const s = cov / (Math.sqrt(va * vb) + 1e-6);
+        if (s > best.s) best = {x: ox, s};
+    }
+    // 拖动轨迹：先快后慢 + 轻微纵向抖动，30 步、约 1.5 秒
+    const target = best.x, durationMs = 1500, trail = [];
+    for (let i = 1; i <= 30; i++) {
+        const p = i / 30;
+        const ease = p < 0.3 ? p * 1.5 : p > 0.7 ? 0.45 + (p - 0.7) * 1.83 : 0.45 + (p - 0.3) * 0.5;
+        trail.push([
+            Math.round(target * Math.min(1, ease)),
+            Math.round(Math.sin(i * 1.3) * 1.2),
+            Math.round(durationMs * p + Math.sin(i) * 3),
+        ]);
+    }
+    return {x: target, duration_ms: durationMs, trail};
+}
+
 async function ensurePkGate(site, referer) {
     if (pkGate.cookie && Date.now() < pkGate.until) return pkGate.cookie;
     const gate = `${site}/openapi/resources/turnstile_gate.php`;
@@ -933,19 +987,7 @@ async function ensurePkGate(site, referer) {
         'Accept': 'application/json,text/plain,*/*',
         'Cache-Control': 'no-cache',
     };
-    let r = await fetchText(gate, {
-        full: true, timeout: 15000, mobile: true, referer, validateStatus: () => true,
-        headers: {'Accept': 'application/json,text/plain,*/*', 'Cache-Control': 'no-cache'},
-    });
-    let cookie = mergeCookie('', pkCookies(r));
-    let data = {};
-    try { data = JSON.parse(String(r.data || '')); } catch { data = {}; }
-    if (data.mode === 'pow' && data.challenge) {
-        const sol = solvePkPow(data.challenge);
-        const body = JSON.stringify({
-            mode: 'pow', id: data.challenge.id, sig: data.challenge.sig,
-            nonce: sol.nonce, elapsed_ms: sol.elapsed_ms,
-        });
+    const postGate = async (body, cookie) => {
         const r2 = await we.post(gate, body, {
             timeout: 15000,
             responseType: 'text',
@@ -953,15 +995,55 @@ async function ensurePkGate(site, referer) {
             validateStatus: () => true,
             headers: {...baseHeaders, 'Content-Type': 'application/json', ...(cookie ? {Cookie: cookie} : {})},
         });
-        cookie = mergeCookie(cookie, pkCookies(r2));
-        try { data = JSON.parse(String(r2.data || '')); } catch { data = {}; }
+        const nextCookie = mergeCookie(cookie, pkCookies(r2));
+        let d = {};
+        try { d = JSON.parse(String(r2.data || '')); } catch { d = {}; }
+        return {cookie: nextCookie, data: d};
+    };
+    // 验证失败后 challenge 立即过期，必须重新取题；最多试 3 次。
+    let lastErr = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+        let r = await fetchText(gate, {
+            full: true, timeout: 15000, mobile: true, referer, validateStatus: () => true,
+            headers: {'Accept': 'application/json,text/plain,*/*', 'Cache-Control': 'no-cache'},
+        });
+        let cookie = mergeCookie('', pkCookies(r));
+        let data = {};
+        try { data = JSON.parse(String(r.data || '')); } catch { data = {}; }
+        if (data.verified) {
+            pkGate.cookie = cookie;
+            pkGate.until = Date.now() + 6 * 3600 * 1000;
+            return cookie;
+        }
+        let body = '';
+        if (data.mode === 'pow' && data.challenge) {
+            const sol = solvePkPow(data.challenge);
+            body = JSON.stringify({
+                mode: 'pow', id: data.challenge.id, sig: data.challenge.sig,
+                nonce: sol.nonce, elapsed_ms: sol.elapsed_ms,
+            });
+        } else if (data.mode === 'slider' && data.challenge) {
+            const sol = solvePkSlider(data.challenge);
+            body = JSON.stringify({
+                mode: 'slider', id: data.challenge.id, sig: data.challenge.sig,
+                x: sol.x, duration_ms: sol.duration_ms, trail: sol.trail,
+            });
+        } else {
+            lastErr = `未支持的验证模式: ${data.mode || 'unknown'}`;
+            continue;
+        }
+        if (!body) continue;
+        const res = await postGate(body, cookie);
+        cookie = res.cookie;
+        data = res.data;
+        if (data.verified) {
+            pkGate.cookie = cookie;
+            pkGate.until = Date.now() + 6 * 3600 * 1000;
+            return cookie;
+        }
+        lastErr = String(data.message || data.msg || '验证未通过');
     }
-    if (data.verified) {
-        pkGate.cookie = cookie;
-        pkGate.until = Date.now() + 6 * 3600 * 1000;
-        return cookie;
-    }
-    throw new Error('片库4K人机验证失败');
+    throw new Error(`片库4K人机验证失败: ${lastErr}`);
 }
 function pkExtractOpenUrl(text, site) {
     const s = String(text || '');
@@ -989,7 +1071,7 @@ async function pkResolveOpen(site, link, cookie, referer) {
 async function pkResources(site, detailUrl) {
     const m = /\/voddetail\/(\d+)\.html/i.exec(String(detailUrl || '')) || /(?:^|[?&])vod_id=(\d+)/i.exec(String(detailUrl || ''));
     if (!m) return [];
-    try {
+    const fetchRows = async () => {
         const cookie = await ensurePkGate(site, detailUrl);
         const text = await fetchText(`${site}/openapi/resources/fetch.php?vod_id=${encodeURIComponent(m[1])}`, {
             timeout: 20000,
@@ -997,14 +1079,45 @@ async function pkResources(site, detailUrl) {
             referer: detailUrl || site + '/',
             headers: {Accept: 'text/event-stream,application/json,text/plain,*/*', Cookie: cookie},
         });
-        const rows = pkResourceLinks(text).filter((r) => /夸克|UC|迅雷|百度|115|123|移动|天翼|光鸭/i.test(r.platform));
-        const out = [];
-        for (const row of rows) {
-            const real = await pkResolveOpen(site, row.link, cookie, detailUrl || site + '/');
-            if (real && isPanLink(real)) out.push({...row, link: real});
+        // 站点对 fetch.php 有频率限制：命中时返回「访问过于频繁」而非资源列表。
+        if (/访问过于频繁|请稍后再试|too many requests/i.test(String(text || ''))) {
+            const err = new Error('片库4K资源访问过于频繁');
+            err.rateLimited = true;
+            throw err;
         }
-        return out;
+        const rows = pkResourceLinks(text).filter((r) => /夸克|UC|迅雷|百度|115|123|移动|天翼|光鸭/i.test(r.platform));
+        // 站点一部片子常挂 100+ 条资源，每条 open.php 要 4s 且失败即过期。
+        // 在解析前先按平台限量（每家 2 条、共 8 条），再并发解析，避免详情拖到分钟级超时。
+        const perPan = new Map();
+        const picked = [];
+        for (const row of rows) {
+            const key = clean(row.platform) || '网盘';
+            const n = perPan.get(key) || 0;
+            if (n >= 2) continue;
+            perPan.set(key, n + 1);
+            picked.push(row);
+            if (picked.length >= 8) break;
+        }
+        const resolved = await Promise.all(picked.map(async (row) => {
+            try {
+                const real = await pkResolveOpen(site, row.link, cookie, detailUrl || site + '/');
+                return real && isPanLink(real) ? {...row, link: real} : null;
+            } catch { return null; }
+        }));
+        return resolved.filter(Boolean);
+    };
+    try {
+        return await fetchRows();
     } catch (e) {
+        if (e?.rateLimited) {
+            // 命中限流：清掉 gate 缓存，等 3 秒后重试一次（重新验证 + 取资源）。
+            pkGate.cookie = ''; pkGate.until = 0;
+            await new Promise((r) => setTimeout(r, 3000));
+            try { return await fetchRows(); } catch (e2) {
+                console.warn('[niuer4k][pianku] 资源接口限流重试仍失败:', e2?.message || e2);
+                return [];
+            }
+        }
         console.warn('[niuer4k][pianku] 资源接口失败:', e?.message || e);
         return [];
     }
