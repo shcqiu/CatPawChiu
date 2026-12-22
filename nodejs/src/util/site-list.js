@@ -22,7 +22,7 @@ import {EIGHTEEN_KEYS} from '../website/source-groups.js';
  */
 export const HIDE_SITE_KEYS = EIGHTEEN_KEYS;
 
-/** 判定站源是否受「陌上尘」隐藏按钮控制：整个「十八」分类 + 原 12 个 key 兜底 */
+/** 判定站源是否受「陌上尘」隐藏按钮控制：整个「十八」分类 + 原 13 个 key 兜底 */
 export const isHiddenSite = (site) =>
   HIDE_SITE_KEYS.has(site?.key) || String(site?.group || '').trim() === '十八';
 

@@ -22,6 +22,7 @@ import prshinezenx from "./spider/video/prshinezenx.js";
 import binafuren from "./spider/video/binafuren.js";
 import wz91 from "./spider/video/wz91.js";
 import ai91 from "./spider/video/ai91.js";
+import javrate from "./spider/video/javrate.js";
 import nai11 from "./spider/video/nai11.js";
 import {getCache, getGroupOrder, getHideSensitive} from "./website/sites.js";
 import {getCache as getDanmuSetting, getAnimePref} from "./website/danmu.js";
@@ -163,7 +164,7 @@ const buildSpiders = async (server) => {
     const spiders = [douban, mogg, wogg, tgchannel, tgsou, baseset, push, gying, douyu, huya, douyinlive, bililive, weishi, xingmengasmr, mizhi, prshinezenx, binafuren, wz91, ai91, nai11, ikanbot, mipan, pansou, haopian, wanpan, rebo, baoduanju, jjsou, girigiri, tingyoufm, woniu,
         dkafei, dquanpansou, d123ypzysq, dresou, djianpian, dxingya, dhanju, danich, ddbku, dhanxiaoquan, dciyuancheng, dczzy, ddashixiong, ddoubi, dxifannext, dzhuiju, dguazi, djuzhi, ddmghg, gyweb, dongpian, libvio, jinpai, dduanjuqimiao, dmanjuhuolong,
         ...niuer4k,
-        jinguoduanju, huangdou, chengguo, fenzhu, mengtaiqi, xiaopingguo, gulu, getav, manko,
+        jinguoduanju, huangdou, chengguo, fenzhu, mengtaiqi, xiaopingguo, gulu, getav, manko, javrate,
         yueyue, bobo, juxiafan, fengye4k, dudb, jsManagerSpider,
         {meta: hongguo.meta, api: wrapApi(hongguo.api)}];
     // 直播源的中转地址 / AES 密钥 / 弹幕开关允许在 DB 里覆盖（/jsConfig/douyu、/jsConfig/huya、/jsConfig/douyinlive、/jsConfig/BiliLive）

@@ -2766,7 +2766,7 @@ function SiteGroupZone({group, children, droppable = true}) {
 }
 
 /**
- * 「陌上尘」按钮一键隐藏的站源：整个「十八」分类（含原 12 个 key 兜底）。
+ * 「陌上尘」按钮一键隐藏的站源：整个「十八」分类（含原 13 个 key 兜底）。
  * 仅控制配置中心站源列表的展示，不改动 dataSource / 不写 /sites/list，
  * 因此不影响客户端实际可用性与真实启用状态。
  */

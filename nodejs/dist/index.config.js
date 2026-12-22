@@ -121,7 +121,8 @@ var DEFAULT_SITE_ORDER = [
   { key: "nodejs_getav" },
   { key: "nodejs_wz91" },
   { key: "nodejs_binafuren" },
-  { key: "nodejs_ai91" }
+  { key: "nodejs_ai91" },
+  { key: "nodejs_javrate" }
 ];
 
 // src/util/network.js

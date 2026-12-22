@@ -20,6 +20,7 @@ import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {EIGHTEEN_KEYS} from '../src/website/source-groups.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -28,14 +29,11 @@ const distConfig = path.join(root, 'dist', 'index.config.js');
 const require = createRequire(import.meta.url);
 
 /**
- * 「陌上尘」隐藏开关默认开启：全新库 /config 会合法地少「十八」分类的 12 个源（下发层过滤），
+ * 「陌上尘」隐藏开关默认开启：全新库 /config 会合法地少「十八」分类的源（下发层过滤），
  * /full-config 仍是全量。校验两边一致性时先排除它们，避免误报导入事故。
+ * 直接复用 source-groups.js 的 EIGHTEEN_KEYS，保持单一数据源。
  */
-const HIDE_SITE_KEYS = new Set([
-  'nodejs_getav', 'nodejs_manko', 'nodejs_huangdou', 'nodejs_chengguo', 'nodejs_jinguoduanju',
-  'nodejs_xingmengasmr', 'nodejs_mizhi', 'nodejs_prshinezenx',
-  'nodejs_binafuren', 'nodejs_wz91', 'nodejs_ai91', 'nodejs_nai11',
-]);
+const HIDE_SITE_KEYS = EIGHTEEN_KEYS;
 
 /**
  * 按 CommonJS 载入 dist 里的产物。
