@@ -228,33 +228,62 @@ export async function detail(shareUrl) {
 }
 
 export async function play(inReq) {
-  const id = inReq.body.id;
+  const id = inReq.body?.id || '';
   const cookie = await getCache(inReq.server)
-  const [share_code, receive_code, file_id] = id.split('*');
-  const data = `data=${encodeURIComponent(encrypt(`{"share_code":"${share_code}","receive_code":"${receive_code}","file_id":"${file_id}"}`))}`;
-  const response = await request115(
-    "http://pro.api.115.com/app/share/downurl",
-    "POST",
-    {
-      "Content-Type": "application/x-www-form-urlencoded",
-      "Content-Length": Buffer.byteLength(data),
-      "Cookie": cookie
-    },
-    data,
-  );
-  if (response?.error?.includes?.("登录")) {
-    messageToDart({
+  const [share_code, receive_code, file_id] = String(id).split('*');
+  // 未配置 / 未登录 115：接口会直接返回登录超时，没必要再发请求。
+  // 统一走下面的失败提示，避免把 undefined 丢进 decrypt() 抛 cryptic TypeError。
+  const loginHint = () => {
+    try {
+      globalThis.messageToDart?.({
         action: 'toast',
         opt: {
-            message: '115盘登录失败，请前往【配置】站源进行配置',
-            duration: 5
-        }
-    })
+          message: '115 登录已失效，请在【配置中心 → 网盘】里重新扫码登录 115 后再播放',
+          duration: 5,
+        },
+      });
+    } catch (_) { /* 独立实例无 Dart 通道时忽略 */ }
+  };
+  const fail = (msg) => {
+    loginHint();
+    return {parse: 0, url: [], msg, error: msg};
+  };
+  if (!cookie) return fail('115 未登录：请在配置中心 → 网盘里扫码登录 115');
+  if (!share_code || !file_id) return fail('115 播放标识不完整，请重新打开详情页');
+
+  const data = `data=${encodeURIComponent(encrypt(`{"share_code":"${share_code}","receive_code":"${receive_code}","file_id":"${file_id}"}`))}`;
+  let response;
+  try {
+    response = await request115(
+      "http://pro.api.115.com/app/share/downurl",
+      "POST",
+      {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": Buffer.byteLength(data),
+        "Cookie": cookie
+      },
+      data,
+    );
+  } catch (e) {
+    return fail(`115 下链请求失败：${e?.message || e}`);
   }
-  const resData = JSON.parse(decrypt(response.data));
+  // 登录超时 / Cookie 失效时接口返回 {state:false, errno:990001, msg:'登录超时…'}，没有 data。
+  // 旧代码直接 decrypt(undefined) 抛 TypeError，客户端只看到「没有播放接口」。
+  if (!response?.data || response?.state === false || response?.errno === 990001) {
+    const reason = response?.msg || response?.error || '登录超时';
+    return fail(`115 登录已失效（${reason}），请在配置中心 → 网盘里重新扫码登录 115`);
+  }
+  let resData;
+  try {
+    resData = JSON.parse(decrypt(response.data));
+  } catch (e) {
+    return fail(`115 下链数据解析失败：${e?.message || e}`);
+  }
+  const playUrl = resData?.url?.url || (typeof resData?.url === 'string' ? resData.url : '');
+  if (!playUrl) return fail('115 未返回可用播放地址，分享可能已失效');
   return {
     parse: 0,
-    url: ['原画', resData.url.url],
+    url: ['原画', playUrl],
     header: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       Referer: 'https://115.com/',
