@@ -1010,7 +1010,9 @@ export default async function router(fastify, {db, config: serverConfig}) {
             }
 
             // 整条链路共用一个截止时间：搜索 + 候选抓取都算在里面
-            const deadline = Date.now() + DANMU_BUDGET
+            // 精确直连（红果等站源自带 player URL）不经过搜索，且客户端起播时同步等弹幕，
+            // 给更紧的 3s 硬预算：超时立即降级空 XML，绝不拖垮起播导致 loading failed。
+            const deadline = Date.now() + (exactUrl ? 3000 : DANMU_BUDGET)
             // 精确直连：站源自己给出可定位弹幕的 URL 时（如红果 player 链接），
             // 直接走内置弹幕服务的 /api/v2/comment?url=...，绕开「按剧名搜索」链路
             // （红果短剧在 douban/360/renren/hanjutv 里搜不到，且红果 source 的 search 已失效）。
