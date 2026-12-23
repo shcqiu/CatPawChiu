@@ -31,6 +31,10 @@ export const DANMU_SERVICE_DEFAULTS = {
     localCacheEnabled: true,
     // 缓存目录：空 = <NODE_PATH|.>/.cache/danmu
     cacheDir: '',
+    // 限流：1 分钟内最大请求次数，0 = 不限流。
+    // 上游默认 3 次/分钟是给公网部署防滥用用的；本机内置服务要供自动推送 + 手动点选 + 多集切换，
+    // 且都走 127.0.0.1 同一个桶，3 次会立刻触发 429 打断自动推送，故默认放开。
+    rateLimitMaxRequests: 0,
 }
 
 const toBool = (value, fallback) => {
@@ -72,6 +76,9 @@ export const normalizeServiceConfig = (raw = {}, env = process.env) => {
     if (env.SOURCE_ORDER) merged.sourceOrder = env.SOURCE_ORDER
     if (env.DANMU_CACHE_DIR) merged.cacheDir = env.DANMU_CACHE_DIR
     if (env.LOCAL_CACHE_ENABLED !== undefined) merged.localCacheEnabled = env.LOCAL_CACHE_ENABLED
+    if (env.RATE_LIMIT_MAX_REQUESTS !== undefined && env.RATE_LIMIT_MAX_REQUESTS !== '') {
+        merged.rateLimitMaxRequests = env.RATE_LIMIT_MAX_REQUESTS
+    }
 
     return {
         enabled: toBool(merged.enabled, DANMU_SERVICE_DEFAULTS.enabled),
@@ -84,6 +91,7 @@ export const normalizeServiceConfig = (raw = {}, env = process.env) => {
         commentCacheMinutes: toInt(merged.commentCacheMinutes, 3, 1, 120),
         localCacheEnabled: toBool(merged.localCacheEnabled, true),
         cacheDir: resolveCacheDir(merged.cacheDir),
+        rateLimitMaxRequests: toInt(merged.rateLimitMaxRequests, 0, 0, 50),
     }
 }
 
@@ -112,6 +120,7 @@ export const buildHandlerEnv = (cfg) => ({
     SEARCH_CACHE_MINUTES: String(cfg.searchCacheMinutes),
     COMMENT_CACHE_MINUTES: String(cfg.commentCacheMinutes),
     DANMU_CACHE_DIR: cfg.cacheDir,
+    RATE_LIMIT_MAX_REQUESTS: String(cfg.rateLimitMaxRequests),
 })
 
 /** 主服务实际监听端口；注册阶段还没 listen，所以这里必须带兜底 */
