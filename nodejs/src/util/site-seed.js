@@ -11,8 +11,9 @@
  *             （含顺序重排、改名/改分类，删除两个 emby、新增 localjs）。
  * 2026-12-18：再次从「陌上尘」运行库 /sites/list 反向同步，共 79 条
  *             （含删除七五/多多影视/Pomo/CLOUDSEEK/MiNO/文采，新增懂片帝、视界、七味/片库/剧透4K）。
- * 2026-12-23：再次从「陌上尘」运行库 /sites/list 反向同步，共 87 条
- *             （含顺序重排、蜜汁/心动/星梦改名、Emby 服务器「步兵营」自定义名与分组、新增热搜/Manko/GetAV）。
+ * 2026-12-23（二）：再次从「陌上尘」运行库 /sites/list 反向同步，共 91 条
+ *             （含 dmghg 改名「共和」、dongpian 改名「片帝」、听友/蜻蜓FM/喜马拉雅 归「音乐」、
+ *              小唐 归「短剧」、localjs 与 步兵营 顺序对调，新增蜻蜓FM/喜马拉雅/小唐）。
  * 同步范围：顺序 + customName + group。
  * enable（启停）不写进种子：空库时种子会被当成已保存列表参与启用过滤，带 enable 会导致 /config 下发 0 个源；
  *       用户当前的启停状态已在 DB 的 /sites/list 里，运行时优先，不受影响。
@@ -68,9 +69,9 @@ export const DEFAULT_SITE_ORDER = [
     {key: 'nodejs_hanxiaoquan', customName: '韩圈'},
     {key: 'nodejs_girigiri', customName: '爱漫'},
     {key: 'nodejs_ciyuancheng', customName: '次元'},
-    {key: 'nodejs_dmghg', customName: '动漫', group: '影视'},
+    {key: 'nodejs_dmghg', customName: '共和', group: '影视'},
     {key: 'nodejs_haopian', customName: '好片'},
-    {key: 'nodejs_dongpian'},
+    {key: 'nodejs_dongpian', customName: '片帝'},
     {key: 'nodejs_douyu'},
     {key: 'nodejs_huya'},
     {key: 'nodejs_jjsou'},
@@ -79,12 +80,12 @@ export const DEFAULT_SITE_ORDER = [
     {key: 'nodejs_gyweb', customName: '视界', group: '搜索'},
     {key: 'nodejs_quanpansou', customName: '全盘'},
     {key: 'nodejs_pansou', customName: '盘搜'},
-    {key: 'nodejs_tingyoufm', customName: '听友'},
+    {key: 'nodejs_tingyoufm', customName: '听友', group: '音乐'},
     {key: 'nodejs_tgsou'},
     {key: 'nodejs_tgchannel'},
     {key: 'nodejs_dudb', customName: '本地DB', group: '其他'},
-    {key: 'nodejs_emby_e0c270532f', customName: '步兵营', group: '其他'},
     {key: 'nodejs_localjs', customName: '本地JS', group: '其他'},
+    {key: 'nodejs_emby_e0c270532f', customName: '步兵营', group: '其他'},
     {key: 'nodejs_mycloud', group: '其他'},
     {key: 'nodejs_push'},
     {key: 'nodejs_baseset', customName: '配置'},
@@ -107,4 +108,7 @@ export const DEFAULT_SITE_ORDER = [
     {key: 'nodejs_binafuren'},
     {key: 'nodejs_ai91'},
     {key: 'nodejs_javrate'},
+    {key: 'nodejs_qingting', customName: '蜻蜓FM', group: '音乐'},
+    {key: 'nodejs_ximalaya', customName: '喜马拉雅', group: '音乐'},
+    {key: 'nodejs_xiaotang', customName: '小唐', group: '短剧'},
 ];

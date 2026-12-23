@@ -8,20 +8,20 @@
  * 归类依据
  *   网盘 —— 靠网盘分享链接取资源
  *   影视 —— 站点直连 / CMS / T4 采集接口（用户自填名称的动态源也走这里）
- *   短剧 —— 专门的竖屏短剧源（红果短剧）；带短剧频道的综合站仍留在影视
+ *   短剧 —— 专门的竖屏短剧源（红果短剧、小唐短剧）；带短剧频道的综合站仍留在影视
  *   直播 —— 直播聚合
- *   搜索 —— 网盘搜索引擎
- *   音乐 —— type 30~39 的音乐源
+ *   搜索 —— 网盘搜索引擎（含观影视界）
+ *   音乐 —— 有声书 / 音乐 / 播客（听友 FM、蜻蜓FM、喜马拉雅）
  *   EMBY —— 媒体服务器（配置端「+ 添加 → Emby」，服务器都挂在这一个源下）
  *   十八 —— 受配置中心「陌上尘」按钮统一控制隐藏的站源（整类随开关显隐）
- *   其他 —— Telegram 频道 / 群组类、站内配置与推送等杂项
+ *   其他 —— Telegram 频道 / 群组类、站内配置与推送、本地 DB/JS、我的网盘等杂项
  *
- * 分类顺序按 2026-12-23 用户在「陌上尘」配置中心自定义标签顺序同步
- * （「其他」调到「直播」之后、「动漫」之前；「十八」保持插在「其他」之前）。
+ * 分类顺序按 2026-12-23（二）用户在「陌上尘」配置中心自定义标签顺序同步
+ * （「音乐」调到「十八」之后、「其他」之前；「十八」保持插在「其他」之前）。
  * 未登记的 key 一律落到「影视」（T4 / CMS 这类用户自填名称的动态源没有固定 key，
  * 也正好走这条兜底）。
  */
-export const SOURCE_GROUPS = ['网盘', '影视', '短剧', '搜索', '直播', '十八', '其他', '动漫', '音乐', 'EMBY'];
+export const SOURCE_GROUPS = ['网盘', '影视', '短剧', '搜索', '直播', '十八', '音乐', '其他', '动漫', 'EMBY'];
 
 const PAN = [
     // 本项目自建 / 网盘相关
@@ -39,8 +39,6 @@ const PAN = [
     'jying',
     // 配置端把这两个 4K 源拖进「网盘」区（2026-12-06，显示名后缀随之变 [网盘]）
     'yidong_4k', 'pomo_pan',
-    // 2026-12-17 观影视界：网盘资源聚合搜索站（夸克/百度/光鸭）
-    'gyweb',
     // 2026-12-18 从牛二包移植的 4K 网盘聚合源（快映4K、多多4K 已移除）
     'qwmkv', 'pianku', 'jutou',
 ];
@@ -49,29 +47,31 @@ const PAN = [
 const TG = ['tgchannel', 'tgsou', 'tgvideo'];
 
 /**
- * 「其他」区的非 TG 站源：配置入口、推送、听友 FM。
- * 跟随 2026-12-06 部署库（陌上尘 /sites/list 里这三条都带 group=其他）。
+ * 「其他」区的非 TG 站源：配置入口、推送、本地 DB / 本地 JS、我的网盘。
+ * 跟随 2026-12-23 陌上尘 /sites/list（听友 FM 已移入「音乐」区）。
  */
-const OTHER = ['baseset', 'push', 'tingyoufm'];
+const OTHER = ['baseset', 'push', 'dudb', 'localjs', 'mycloud'];
 
 /** 竖屏短剧站：只收专门做短剧的源；红果短剧在上游 runtime 里的 key 就是 hongguo（禁果/黄豆/橙果已归「十八」） */
-const SHORT_DRAMA = ['hongguo', 'xingya', 'baoduanju', 'duanjuqimiao', 'manjuhuolong'];
+const SHORT_DRAMA = ['hongguo', 'xingya', 'baoduanju', 'duanjuqimiao', 'manjuhuolong', 'xiaotang'];
 
 /** 媒体服务器（Emby）：添加的服务器都挂在这一个源下，单独成一类 */
 const EMBY = ['emby'];
 
-/** 动漫专栏：上游「直」动漫共和国（dmghg）单独成组 */
-const ANIME = ['dmghg'];
+/** 动漫专栏：保留分类，dmghg（共和）已在配置端拖入「影视」区 */
+const ANIME = [];
 
 /** 网盘搜索引擎 */
 // mipan = 从上游包移植的觅盘（mipan.so 搜索），爱看 ikanbot 属影视直连走默认分组
 // wanpan = 万盘，跟随 2026-12-06 部署库归到「搜索」
-const SEARCH = ['jjsou', 'quanpansou', 'pansou', 'mipan', 'wanpan'];
+// gyweb = 观影视界，2026-12-23 配置端拖入「搜索」区
+const SEARCH = ['jjsou', 'quanpansou', 'pansou', 'mipan', 'wanpan', 'gyweb'];
 
 // kafei（咖啡）在配置端归到「直播」区，跟随部署库
 const LIVE = ['kafei', 'live', 'douyu', 'huya', 'douyinlive', 'BiliLive', 'weishi'];
 
-const MUSIC = [];
+/** 有声 / 音乐区：2026-12-23 用户在配置端把听友、蜻蜓FM、喜马拉雅归入「音乐」 */
+const MUSIC = ['tingyoufm', 'qingting', 'ximalaya'];
 
 /**
  * 「十八」分类：整类受配置中心「陌上尘」按钮控制。

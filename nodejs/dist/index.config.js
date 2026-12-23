@@ -84,9 +84,9 @@ var DEFAULT_SITE_ORDER = [
   { key: "nodejs_hanxiaoquan", customName: "韩圈" },
   { key: "nodejs_girigiri", customName: "爱漫" },
   { key: "nodejs_ciyuancheng", customName: "次元" },
-  { key: "nodejs_dmghg", customName: "动漫", group: "影视" },
+  { key: "nodejs_dmghg", customName: "共和", group: "影视" },
   { key: "nodejs_haopian", customName: "好片" },
-  { key: "nodejs_dongpian" },
+  { key: "nodejs_dongpian", customName: "片帝" },
   { key: "nodejs_douyu" },
   { key: "nodejs_huya" },
   { key: "nodejs_jjsou" },
@@ -95,12 +95,12 @@ var DEFAULT_SITE_ORDER = [
   { key: "nodejs_gyweb", customName: "视界", group: "搜索" },
   { key: "nodejs_quanpansou", customName: "全盘" },
   { key: "nodejs_pansou", customName: "盘搜" },
-  { key: "nodejs_tingyoufm", customName: "听友" },
+  { key: "nodejs_tingyoufm", customName: "听友", group: "音乐" },
   { key: "nodejs_tgsou" },
   { key: "nodejs_tgchannel" },
   { key: "nodejs_dudb", customName: "本地DB", group: "其他" },
-  { key: "nodejs_emby_e0c270532f", customName: "步兵营", group: "其他" },
   { key: "nodejs_localjs", customName: "本地JS", group: "其他" },
+  { key: "nodejs_emby_e0c270532f", customName: "步兵营", group: "其他" },
   { key: "nodejs_mycloud", group: "其他" },
   { key: "nodejs_push" },
   { key: "nodejs_baseset", customName: "配置" },
@@ -122,7 +122,10 @@ var DEFAULT_SITE_ORDER = [
   { key: "nodejs_wz91" },
   { key: "nodejs_binafuren" },
   { key: "nodejs_ai91" },
-  { key: "nodejs_javrate" }
+  { key: "nodejs_javrate" },
+  { key: "nodejs_qingting", customName: "蜻蜓FM", group: "音乐" },
+  { key: "nodejs_ximalaya", customName: "喜马拉雅", group: "音乐" },
+  { key: "nodejs_xiaotang", customName: "小唐", group: "短剧" }
 ];
 
 // src/util/network.js
