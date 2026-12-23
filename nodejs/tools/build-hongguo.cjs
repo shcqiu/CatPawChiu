@@ -45,7 +45,12 @@ const He = (m) => (m && m.__esModule) ? m : {default: m};
 
 `;
 
+// 4 项体验增强补丁（兼容优先 / 封面过期 / 分级超时 / 弹幕），独立片段便于维护、重新生成不丢
+const patch = fs.readFileSync('src/spider/video/hongguo-patch.snippet.txt', 'utf8');
+
 const tail = `
+${patch.trimEnd()}
+
 module.exports = nzr;
 `;
 fs.writeFileSync('src/spider/video/hongguo.cjs', prelude + region + tail, 'utf8');

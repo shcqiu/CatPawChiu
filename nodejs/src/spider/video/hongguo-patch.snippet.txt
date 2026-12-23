@@ -1,0 +1,70 @@
+/* ===== 红果增强补丁（借鉴 hongguo_glass_v24 / hongguo_local 的 4 项能力）=====
+ * 追加在 module.exports = nzr 之前，覆盖压缩体顶层函数绑定，不改压缩体本身。
+ * 由 tools/build-hongguo.cjs 读取本文件自动注入，重新生成不丢。
+ *
+ * 1) H.264 兼容优先：Ots 附加 codec 字段，H.264 档排前（兼容老手机/盒子）
+ * 2) 封面签名 URL 过期检测：提前 30s 判定过期，转稳定 byteimg 缩略图
+ * 3) 分级超时：video_model/detail 85s，分类/榜单/搜索 45s，其余 30s（显式 timeout 优先）
+ * 4) 弹幕：去掉 extra.nodanmu，配合 router.js 注入内置红果弹幕源
+ */
+(function () {
+  // 1) H.264 兼容优先
+  const _Ots = Ots;
+  const hgCodec = (c) => /^(h264|avc1|avc)$/i.test(String(c || '')) ? 'h264'
+    : /^(bytevc1|hevc|h265|hev1)$/i.test(String(c || '')) ? 'hevc' : '';
+  Ots = function (t) {
+    const rows = _Ots(t);
+    for (const r of rows) r.codec = hgCodec(r && r.item && r.item.codec_type);
+    // 存在 H.264 档时将其整体排前（客户端首条线路默认兼容），同档内分辨率降序；
+    // 全为 bytevc1(HEVC) 时退化为原始分辨率降序，无回归。
+    if (rows.some((r) => r.codec === 'h264')) {
+      rows.sort((a, b) =>
+        (b.codec === 'h264' ? 1 : 0) - (a.codec === 'h264' ? 1 : 0)
+        || D_e(b.quality || b.key) - D_e(a.quality || a.key));
+    }
+    return rows;
+  };
+
+  // 2) 封面签名 URL 过期检测
+  const _jes = jes;
+  const hgExpiry = (u) => {
+    try {
+      const q = new URL(u).searchParams;
+      for (const k of ['x-expires', 'X-Expires', 'x-signature-expires', 'Expires', 'expires']) {
+        const v = q.get(k);
+        if (v && /^\d+$/.test(v)) {
+          const n = Number(v);
+          return n < 1e12 ? n * 1000 : n; // 秒级时间戳转毫秒
+        }
+      }
+    } catch (_) {}
+    return 0;
+  };
+  jes = function (t) {
+    const raw = jGr(t);
+    const exp = hgExpiry(raw);
+    // 签名即将过期（含 30s 提前量）时，剥离签名转稳定 byteimg 缩略图，避免客户端缓存图失效
+    if (exp && exp < Date.now() + 30000) {
+      const m = String(raw).match(/^https?:\/\/p\d+-reading-sign\.fqnovelpic\.com(\/novel-pic\/[^~?#]+)/i);
+      if (m) return `https://p3-novel.byteimg.com${m[1]}~tplv-shrink:640:0.jpeg`;
+    }
+    return _jes(t);
+  };
+
+  // 3) 分级超时（显式 e.timeout 仍优先）
+  const _Dz = Dz;
+  Dz = function (t, e = {}) {
+    const u = String(t || '');
+    const grade = /video_model|video_detail/i.test(u) ? 85000
+      : /\/category\/|\/rank\/|search\/tab|device_register/i.test(u) ? 45000 : 30000;
+    return _Dz(t, { timeout: grade, ...e });
+  };
+
+  // 4) 弹幕：移除 client 侧 nodanmu 标记，放行 router.js 注入的红果弹幕
+  const _Jes = Jes;
+  Jes = async function (t) {
+    const r = await _Jes(t);
+    if (r && r.extra && 'nodanmu' in r.extra) delete r.extra.nodanmu;
+    return r;
+  };
+})();
