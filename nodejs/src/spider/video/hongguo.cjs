@@ -72,13 +72,25 @@ var Es=He(require("node:crypto"),1),Omt=require("node:zlib"),UGr=require("node:s
     return _jes(t);
   };
 
-  // 3) 分级超时（显式 e.timeout 仍优先）
+  // 3) 分级超时 + 播放/媒体请求网络抖动重试（显式 e.timeout 仍优先）
   const _Dz = Dz;
-  Dz = function (t, e = {}) {
+  Dz = async function (t, e = {}) {
     const u = String(t || '');
     const grade = /video_model|video_detail/i.test(u) ? 85000
       : /\/category\/|\/rank\/|search\/tab|device_register/i.test(u) ? 45000 : 30000;
-    return _Dz(t, { timeout: grade, ...e });
+    const opts = { timeout: grade, ...e };
+    // 播放模型 / CDN Range 分片遇到网络层抖动（超时/连接重置）时重试 1 次，
+    // 兜底偶发 loading failed；不重试业务 HTTP 状态码（由 ezr/Tmt/Bmt 各自处理），
+    // 也不对设备注册/签名接口重试以免放大风控。
+    const media = /video_model|video_detail/i.test(u) || e.responseType === 'arraybuffer' || !!e.headers?.Range;
+    try {
+      return await _Dz(t, opts);
+    } catch (err) {
+      const msg = String(err?.message || err?.code || '');
+      if (!media || !/NETWORK_ERROR|ETIMEDOUT|ECONNRESET|ECONNABORTED|timeout|aborted|socket hang up/i.test(msg)) throw err;
+      await new Promise((r) => setTimeout(r, 150));
+      return _Dz(t, opts);
+    }
   };
 
   // 4) 弹幕：移除 client 侧 nodanmu 标记，放行 router.js 注入的红果弹幕
