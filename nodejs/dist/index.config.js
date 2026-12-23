@@ -218,7 +218,9 @@ var getIPAddress = function(preferred) {
 // src/index.config.js
 var danmuService = {
   enabled: true,
-  port: 0,
+  // Arcane 播放器的自动弹幕匹配硬编码连 http://127.0.0.1:9321/87654321，
+  // 猫源额外监听 9321 接管这条链路（与自带内置弹幕二选一，需先关闭 Arcane 自带服务释放 9321）
+  port: 9321,
   host: "",
   token: "87654321",
   otherServer: "https://api.danmu.icu",
