@@ -632,6 +632,61 @@ export const resetRouterCaches = () => {
 export default async function router(fastify, {db, config: serverConfig}) {
     // 内置弹幕服务先挂：站源构建再慢、再有源挂掉，也不影响弹幕能力
     await registerDanmuService(fastify, fastify);
+    // 根路径网页端入口：直接打开 http://<host>:<port>/ 给出猫源网页端导航，
+    // 不再返回 404；默认短暂后进入配置中心，并列出弹幕搜索网页端等直达入口。
+    fastify.get('/', async (request, reply) => {
+        const page = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>猫源网页端</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    background:linear-gradient(145deg,#f5f7fa,#e8edf5);color:#1f2937;padding:24px}
+  .card{width:100%;max-width:440px;background:#fff;border-radius:18px;padding:32px 28px;
+    box-shadow:0 12px 40px rgba(31,41,55,.10);text-align:center}
+  .logo{width:56px;height:56px;line-height:56px;margin:0 auto 14px;border-radius:16px;
+    font-size:28px;font-weight:700;color:#fff;background:linear-gradient(135deg,#2563eb,#3b82f6);
+    box-shadow:0 6px 18px rgba(37,99,235,.28)}
+  h1{font-size:22px;margin:0 0 6px;font-weight:700}
+  .sub{font-size:13px;color:#6b7280;margin:0 0 24px}
+  .btn{display:block;width:100%;padding:14px 18px;margin:10px 0;border-radius:12px;
+    text-decoration:none;font-size:15px;font-weight:600;transition:transform .15s}
+  .btn:hover{transform:translateY(-1px)}
+  .btn.primary{background:linear-gradient(135deg,#2563eb,#3b82f6);color:#fff;
+    box-shadow:0 6px 18px rgba(37,99,235,.28)}
+  .btn.secondary{background:#f3f4f6;color:#1f2937}
+  .btn small{display:block;font-weight:400;font-size:12px;opacity:.8;margin-top:3px}
+  .tip{font-size:12px;color:#9ca3af;margin-top:18px}
+  @media (prefers-color-scheme:dark){
+    body{background:linear-gradient(145deg,#111827,#1f2937);color:#e5e7eb}
+    .card{background:#1f2937;box-shadow:0 12px 40px rgba(0,0,0,.35)}
+    .btn.secondary{background:#374151;color:#e5e7eb}
+    .sub{color:#9ca3af}
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">猫</div>
+    <h1>猫源网页端</h1>
+    <p class="sub" id="hint">正在进入配置中心…</p>
+    <a class="btn primary" href="/website/" id="goConfig">猫源配置中心<small>站源 / 网盘 / 弹幕 / 账号设置</small></a>
+    <a class="btn secondary" href="/website/danmu/fe">弹幕搜索网页端<small>按剧名查找并预览弹幕</small></a>
+    <p class="tip">点任意入口即停止自动跳转</p>
+  </div>
+<script>
+  var timer=setTimeout(function(){location.replace('/website/')},1800);
+  document.addEventListener('click',function(){clearTimeout(timer)},true);
+</script>
+</body>
+</html>`;
+        return reply.type('text/html; charset=utf-8').send(page);
+    });
     // P3：默认观察模式；DB 里保存过配置时以 DB 为准，自动模式仍需显式打开。
     try {
         configureP3(await db.getObjectDefault('/p3', {}));
