@@ -971,7 +971,7 @@ export default async function router(fastify, {db, config: serverConfig}) {
         const EMPTY_DANMU = '<?xml version="1.0" encoding="UTF-8"?><i/>'
         const xmlHeaders = () => reply.header('Content-Type', 'application/xml')
         try {
-            const {name, episodeNumber, preferAnimeId, movie} = request.query
+            const {name, episodeNumber, preferAnimeId, movie, url: exactUrl} = request.query
             if (name || episodeNumber) {
                 lastDanmu.at = Date.now()
                 lastDanmu.name = name || ''
@@ -991,7 +991,7 @@ export default async function router(fastify, {db, config: serverConfig}) {
             }
 
             const cacheKey = [
-                name || '', episodeNumber || '', preferAnimeId || '', movie || '',
+                name || '', episodeNumber || '', preferAnimeId || '', movie || '', exactUrl || '',
                 danmuRuleSignature(danmuSetting),
             ].join('¦')
             const cached = danmuResultCache.get(cacheKey)
@@ -1011,14 +1011,29 @@ export default async function router(fastify, {db, config: serverConfig}) {
 
             // 整条链路共用一个截止时间：搜索 + 候选抓取都算在里面
             const deadline = Date.now() + DANMU_BUDGET
-            const candidates = await pickDanmuSource({
-                name,
-                episodeNumber,
-                preferAnimeId,
-                movie,
-                urls: danmuUrls,
-                deadline,
-            })
+            // 精确直连：站源自己给出可定位弹幕的 URL 时（如红果 player 链接），
+            // 直接走内置弹幕服务的 /api/v2/comment?url=...，绕开「按剧名搜索」链路
+            // （红果短剧在 douban/360/renren/hanjutv 里搜不到，且红果 source 的 search 已失效）。
+            let candidates = []
+            if (exactUrl && /^https?:\/\//i.test(exactUrl)) {
+                const builtin = danmuUrls.find((item) => item.builtin) || danmuUrls[0]
+                const base = String(builtin?.loopback || builtin?.address || '').replace(/\/+$/, '')
+                candidates = [{
+                    url: `${base}/api/v2/comment?url=${encodeURIComponent(exactUrl)}&format=xml`,
+                    animeTitle: name || '',
+                    episodeTitle: `第${episodeNumber || 1}集`,
+                    sourceName: 'hongguo',
+                }]
+            } else {
+                candidates = await pickDanmuSource({
+                    name,
+                    episodeNumber,
+                    preferAnimeId,
+                    movie,
+                    urls: danmuUrls,
+                    deadline,
+                })
+            }
             if (!candidates || !candidates.length) {
                 // 静默跳过：首页/搜索直达等没有剧集映射的场景不应反复弹 toast
                 lastDanmu.matched = ''
@@ -1159,6 +1174,9 @@ export default async function router(fastify, {db, config: serverConfig}) {
                                 fullTitle: vodInfo.vod_name,
                                 season: findSeasonNumber(vodInfo.vod_name),
                                 episodeNumber: findEpisodeNumber(name || vod) ?? '',
+                                // 红果短剧用「剧集ID + 视频ID」直取弹幕，需记住 seriesId（vod_id）
+                                ...(bareKey === 'hongguo' && String(vodInfo.vod_id || '').match(/^\d+$/)
+                                    ? {seriesId: String(vodInfo.vod_id)} : {}),
                                 at: Date.now(),
                             });
                         })
@@ -1191,6 +1209,12 @@ export default async function router(fastify, {db, config: serverConfig}) {
                             const params = new URLSearchParams()
                             params.set('name', episodeInfo.name || episodeInfo.fullTitle || '')
                             params.set('episodeNumber', String(episodeInfo.episodeNumber ?? ''))
+                            // 红果：用「剧集ID + 视频ID」拼官方 player 链接，让 /danmu-proxy 直取红果弹幕，
+                            // 避免按剧名在 douban/360 等源里搜索（短剧名根本搜不到）
+                            const playId = String(reqBody.id || '')
+                            if (bareKey === 'hongguo' && episodeInfo.seriesId && /^\d{10,}$/.test(playId)) {
+                                params.set('url', `https://hongguoduanju.com/player/${episodeInfo.seriesId}/${playId}`)
+                            }
                             // 没有集号说明是电影：让匹配端允许退化取「正片」
                             if (episodeInfo.episodeNumber === '' || episodeInfo.episodeNumber === null) {
                                 params.set('movie', '1')
