@@ -93,7 +93,7 @@ export const mountDanmuRoutes = (fastify, {handle}) => {
             return await sendWebResponse(reply, webResponse)
         } catch (e) {
             console.error('[danmu] 内置弹幕服务请求失败:', request.url, e?.message || e)
-            if (String(request.url || '').startsWith('/danmaku')) {
+            if (String(request.url || '').includes('/danmaku')) {
                 reply.header('Content-Type', 'application/json; charset=utf-8')
                 return reply.code(502).send(JSON.stringify({
                     errorCode: 1,
@@ -108,6 +108,16 @@ export const mountDanmuRoutes = (fastify, {handle}) => {
     fastify.all('/danmaku/*', handler)
     fastify.all('/api/v2', handler)
     fastify.all('/api/v2/*', handler)
+    // Arcane / danmu_api 客户端自动弹幕链路会在地址前拼 token（如 /87654321/api/v2/match、
+    // /87654321/api/config、/87654321/api/v2/comment/{id}），token 剥离与校验由 worker 自己做。
+    // 这里必须把带 token 前缀的路径也接进来，否则会被 Fastify 直接 404，导致自动匹配/推送失效
+    // （手动搜索走 /danmu-proxy 不带 token，所以此前看不出问题）。
+    fastify.all('/api', handler)
+    fastify.all('/api/*', handler)
+    fastify.all('/:token/api', handler)
+    fastify.all('/:token/api/*', handler)
+    fastify.all('/:token/danmaku', handler)
+    fastify.all('/:token/danmaku/*', handler)
 }
 
 const readNodeBody = (req) => new Promise((resolve) => {
