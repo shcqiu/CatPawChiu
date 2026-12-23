@@ -75,6 +75,10 @@ import girigiri from "./spider/video/girigiri.js";
 import hongguo from "./spider/video/hongguo.cjs";
 // 听友FM：有声小说 / 评书（上游是 MV-Next T4 插件，已按本项目 spider 契约重写）
 import tingyoufm from "./spider/video/tingyoufm.js";
+// 蜻蜓FM / 喜马拉雅 / 小唐短剧：从 TVBox Python 插件按本项目 spider 契约重写
+import qingting from "./spider/video/qingting.js";
+import ximalaya from "./spider/video/ximalaya.js";
+import xiaotang from "./spider/video/xiaotang.js";
 import {getCache as getEmbyServers} from './website/emby.js';
 import {getCache as getDuoduo} from './website/duoduo.js';
 import {getCache as getOuge} from './website/ouge.js';
@@ -166,6 +170,7 @@ const buildSpiders = async (server) => {
         ...niuer4k,
         jinguoduanju, huangdou, chengguo, fenzhu, mengtaiqi, xiaopingguo, gulu, getav, manko, javrate,
         yueyue, bobo, juxiafan, fengye4k, dudb, jsManagerSpider,
+        qingting, ximalaya, xiaotang,
         {meta: hongguo.meta, api: wrapApi(hongguo.api)}];
     // 直播源的中转地址 / AES 密钥 / 弹幕开关允许在 DB 里覆盖（/jsConfig/douyu、/jsConfig/huya、/jsConfig/douyinlive、/jsConfig/BiliLive）
     try {
