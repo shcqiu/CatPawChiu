@@ -6,7 +6,10 @@ _sizeopt_src.zip
 meta.*.json
 .cache/
 dudb/
-js/
+# runtime JS source dir (<NODE_PATH|cwd>/js); anchored so it does not
+# swallow source dirs like nodejs/src/danmu-service/ui/js/
+/js/
+/nodejs/js/
 .hudie_*.json
 .tmp-*
 
@@ -34,5 +37,7 @@ ChiuSc_Catpaw/
 .workbuddy/
 .workbuddy-ai/
 cfg2.json
-sources/
+# root-level local snapshot only; anchored so it does not swallow
+# nodejs/src/danmu-service/sources/
+/sources/
 vod_parallel_baidu/
