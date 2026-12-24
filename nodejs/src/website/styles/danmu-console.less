@@ -1,0 +1,757 @@
+/* ============================================================
+   弹幕配置页（卡片分组 + 常驻保存条）
+   只作用于 .dm-form，不影响其它页面
+   ============================================================ */
+.dm-form {
+  --dm-gap: 16px;
+  max-width: 980px;
+  font-variant-numeric: tabular-nums;
+
+  .dm-card {
+    margin-bottom: var(--dm-gap);
+    padding: 16px 18px;
+    border-radius: var(--app-radius-card);
+    background: var(--glass-panel-bg);
+    border: 1px solid var(--glass-panel-bd);
+    box-shadow: inset 0 1px 1px var(--glass-inset), var(--app-shadow-sm);
+    backdrop-filter: blur(18px) saturate(1.5);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  }
+
+  .dm-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+
+  .dm-card-title {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+
+    h3 {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+      letter-spacing: .3px;
+      color: var(--theme-text);
+    }
+
+    .dm-card-sub {
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--theme-muted);
+    }
+  }
+
+  .dm-card-tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  /* 开关行：左文案右控件 */
+  .dm-rows { display: flex; flex-direction: column; }
+
+  .dm-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 10px 12px;
+    border-radius: var(--app-radius-card-sm);
+    background: var(--theme-panel-bg);
+
+    & + .dm-row { margin-top: 8px; }
+  }
+
+  .dm-row-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+
+    b { font-size: 13px; font-weight: 600; color: var(--theme-text); }
+    span { font-size: 12px; line-height: 1.5; color: var(--theme-muted); word-break: break-all; }
+    em { font-style: normal; font-size: 11px; color: var(--theme-muted); opacity: .85; }
+  }
+
+  .dm-row-ctrl {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  /* 参数网格：窄窗自动塌成一列 */
+  .dm-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0 18px;
+
+    .dm-span-2 { grid-column: 1 / -1; }
+  }
+
+  .ant-form-item { margin-bottom: 14px; }
+  .ant-form-item-label > label { font-size: 12.5px; color: var(--theme-text); }
+  .ant-form-item-extra {
+    margin-top: 3px;
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--theme-muted);
+  }
+
+  /* API 行 */
+  .dm-api-list { display: flex; flex-direction: column; gap: 8px; }
+
+  .dm-api-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border-radius: var(--app-radius-card-sm);
+    background: var(--theme-panel-bg);
+
+    .ant-input, .ant-input-affix-wrapper { border-radius: 10px; background: var(--theme-input-bg); }
+  }
+
+  .dm-api-addr { flex: 1 1 300px; min-width: 200px; }
+  .dm-api-name { flex: 0 0 140px; width: 140px; }
+
+  .dm-api-lock {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--theme-muted);
+    white-space: nowrap;
+  }
+
+  .dm-api-del { flex-shrink: 0; color: var(--theme-muted); }
+  .dm-api-del:hover { color: #b91c1c; }
+
+  .dm-api-empty {
+    padding: 16px;
+    border: 1px dashed var(--theme-border);
+    border-radius: var(--app-radius-card-sm);
+    font-size: 12.5px;
+    text-align: center;
+    color: var(--theme-muted);
+  }
+
+  /* 耗时徽标 */
+  .dm-ms {
+    flex-shrink: 0;
+    min-width: 56px;
+    text-align: center;
+    padding: 1px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--theme-border);
+    background: var(--theme-panel-bg);
+    font-size: 11px;
+    line-height: 18px;
+    color: var(--theme-muted);
+    font-variant-numeric: tabular-nums;
+    /* 现在是按钮：点一下就只测这一个源 */
+    font-family: inherit;
+    cursor: pointer;
+    transition: border-color .15s ease, color .15s ease;
+
+    &:disabled { cursor: default; opacity: .65; }
+    &:not(:disabled):hover { border-color: var(--theme-accent); color: var(--theme-accent); }
+
+    &.fast { color: #15803d; background: rgba(22, 163, 74, .1); border-color: transparent; }
+    &.mid { color: #b45309; background: rgba(217, 119, 6, .12); border-color: transparent; }
+    &.slow { color: #b91c1c; background: rgba(220, 38, 38, .1); border-color: transparent; }
+    /* 超时用琥珀色、失败用红色：两者都不是耗时，也不写进缓存 */
+    &.warn { color: #b45309; background: rgba(217, 119, 6, .12); border-color: transparent; }
+    &.bad { color: #b91c1c; background: rgba(220, 38, 38, .1); border-color: transparent; }
+  }
+
+  /* 常驻操作条：贴底显示，避开底部胶囊导航与主题球 */
+  .dm-actions {
+    position: sticky;
+    bottom: calc(96px + env(safe-area-inset-bottom));
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: var(--app-radius-card);
+    border: 1px solid var(--glass-bd);
+    background: var(--glass-bg);
+    backdrop-filter: blur(20px) saturate(1.8);
+    -webkit-backdrop-filter: blur(20px) saturate(1.8);
+    box-shadow: inset 0 1px 1px var(--glass-inset), var(--app-shadow-md);
+  }
+
+  .dm-actions-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: auto;
+    font-size: 12px;
+    color: var(--theme-muted);
+    transition: color .2s;
+
+    &.dirty { color: var(--theme-accent); }
+    &.saved { color: #15803d; }
+  }
+}
+
+/* 诊断弹窗：Modal 渲染在 .dm-form 之外，单独写 */
+.dm-diag {
+  dl {
+    display: grid;
+    grid-template-columns: 88px 1fr;
+    gap: 8px 12px;
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+
+  dt { color: var(--theme-muted); }
+  dd {
+    margin: 0;
+    color: var(--theme-text);
+    word-break: break-all;
+    font-variant-numeric: tabular-nums;
+
+    &.ok { color: #15803d; }
+    &.bad { color: #b91c1c; }
+  }
+}
+
+@media (max-width: 720px) {
+  .dm-form {
+    .dm-card { padding: 14px; }
+    .dm-grid { grid-template-columns: 1fr; }
+    .dm-api-row { align-items: stretch; }
+    .dm-api-name { flex: 1 1 100%; width: 100%; }
+    .dm-actions { bottom: calc(86px + env(safe-area-inset-bottom)); }
+  }
+}
+
+/* ---------- 11. 可访问性补丁（2026-12-06 UI 审计）---------- */
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+/* 「按类型」视图下不参与拖拽：占位保持名称对齐，图标隐藏 */
+.site-handle-off {
+  visibility: hidden;
+  cursor: default;
+}
+.grip-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px; height: 24px;
+  flex-shrink: 0;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .app-header, .bottom-nav { background: var(--ui-surface); }
+}
+
+/* ---------- 12. 手机端适配（扫码后在手机上配置）----------
+   背景：这个页面原本只有桌面版，HTML 里连 viewport 都没有，
+   手机按 980px 渲染后整体缩小，字只有 40% 大小，必须双指放大才能用。
+   补上 viewport 之后，这里把窄屏下会挤爆的几处逐个收干净。 */
+
+@media (max-width: 760px) {
+  /* 底部固定导航 ≈ 90px + 刘海屏安全区，内容要留够，否则最后一行被压住 */
+  .container {
+    padding: 12px 12px calc(112px + env(safe-area-inset-bottom));
+  }
+
+  /* ---- 顶部 header ---- */
+  .app-header {
+    padding: 12px 14px;
+    gap: 10px;
+    margin-bottom: 14px;
+    border-radius: 18px;
+    /* 原来不换行，标题被挤成「陌上尘猫 / 源配置中 / 心」三行 */
+    flex-wrap: nowrap;
+  }
+  .app-header .logo {
+    width: 34px; height: 34px;
+    font-size: 17px;
+    border-radius: 10px;
+  }
+  .app-header .brand { flex: 1 1 auto; min-width: 0; }
+  .app-header .brand .title {
+    font-size: 15px;
+    letter-spacing: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .app-header .brand .subtitle {
+    font-size: 10.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .app-header .spacer { display: none; }
+  .app-header .header-actions { gap: 6px; flex-shrink: 0; }
+  .app-header .header-actions .ant-btn {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 13px;
+    line-height: 28px;
+  }
+  .theme-inline { display: inline-flex; }
+  /* 右下悬浮球在手机上永远压在列表按钮/表单上，收进 header */
+  .theme-fab { display: none; }
+
+  /* ---- 底部胶囊导航 ---- */
+  .bottom-nav { gap: 2px; padding: 5px 8px; }
+  .bottom-nav-item { min-width: 54px; padding: 6px 8px; }
+  .bottom-nav-item .bn-icon { font-size: 18px; }
+  .bottom-nav-item .bn-label { font-size: 10.5px; }
+
+  /* ---- 站源工具栏 ---- */
+  .site-bar { gap: 8px; margin: -4px 0 12px; }
+  .site-mode { padding-right: 0; border-right: 0; }
+  .site-filter { gap: 5px; }
+  .sf-tab { padding: 5px 10px; font-size: 12.5px; }
+  .site-search { flex: 1 1 100%; max-width: none; min-width: 0; }
+  /* 5 个按钮横排会溢出（「重置」被切在屏幕外），改成换行 + 均分 */
+  .site-bar-actions { width: 100%; flex-wrap: wrap; gap: 6px; }
+  .site-bar-actions .ant-btn {
+    /* JSX 里用的是内联 marginLeft，必须 !important 才压得住 */
+    margin-left: 0 !important;
+    flex: 1 1 auto;
+    padding: 0 8px;
+    font-size: 12.5px;
+  }
+  .site-add-wrap { flex: 1 1 auto; }
+  .site-add-wrap > .ant-btn { width: 100%; }
+
+  /* ---- 站源 / 网盘列表行 ---- */
+  /* 一行 7 个元素（手柄/名称/徽章/域名/测试/开关/改名/设置）在 390px 放不下 */
+  .site-row, .pan-row { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+  .site-name, .pan-name { flex: 1 1 auto; min-width: 0; font-size: 13.5px; }
+  .site-badges { flex: 0 1 auto; }
+  /* 域名选择器单独占一行，比塞在名称后面好点得多 */
+  .site-domain { flex: 1 1 100%; width: auto; max-width: 100%; margin-left: 0; }
+  .site-test-res, .site-health { flex: 1 1 100%; order: 9; }
+  /* 网盘行：第一行 手柄 + 名称 + 开关 + 展开箭头，状态标签单独落到第二行。
+     不能让 pan-title 占 100%，否则手柄/标签/名称/开关会各占一行，行高翻倍。 */
+  .pan-row-head { flex-wrap: wrap; row-gap: 6px; }
+  .pan-handle { order: 1; }
+  .pan-title { order: 2; flex: 1 1 auto; min-width: 0; }
+  .pan-title .pan-name {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .pan-actions { order: 3; margin-left: auto; flex-shrink: 0; }
+  .pan-badges {
+    order: 4;
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    padding-left: 28px;
+  }
+  .pan-badges:empty { display: none; }
+  .pan-row-body { padding: 12px; }
+
+  /* ---- 弹幕 / 同步 / 登录表单里的操作行 ---- */
+  .dm-actions { flex-wrap: wrap; }
+  .dm-api-row { flex-wrap: wrap; }
+
+  /* ---- 弹窗：贴边、单列、内容多了内部滚动 ---- */
+  .ant-modal { max-width: calc(100vw - 20px); margin: 10px auto; }
+  .ant-modal .ant-modal-content { padding: 16px; border-radius: 16px; }
+  .ant-modal .ant-modal-header { margin-bottom: 12px; }
+  .ant-modal .ant-modal-footer { margin-top: 14px; }
+  .edit-site-name { margin-bottom: 12px; }
+  .cfg-form-grid { grid-template-columns: 1fr; }
+  .cfg-form textarea.ant-input { font-size: 13px; }
+  .rename-foot { flex-wrap: wrap; row-gap: 6px; }
+
+  /* ---- iOS 输入框防自动放大 ----
+     Safari 对 font-size < 16px 的输入控件在聚焦时会把整页放大，
+     配置页要大量填表单，被放大一次之后整页缩放比例就乱了。
+     只对真正的 input/textarea 提字号；antd 的 Select 是 div 模拟的，不会触发。 */
+  input.ant-input,
+  textarea.ant-input,
+  .ant-input-affix-wrapper > input.ant-input,
+  .ss-input,
+  .pq-name {
+    font-size: 16px !important;
+  }
+  .pq-item .pq-name { height: 32px; }
+  .site-search { height: 34px; }
+}
+
+/* 超窄屏（iPhone SE / 老机型 320~360px）再收一档 */
+@media (max-width: 380px) {
+  .app-header .brand .title { font-size: 14px; }
+  .app-header .header-actions .ant-btn { padding: 0 8px; font-size: 12.5px; }
+  .bottom-nav-item { min-width: 48px; padding: 6px 6px; }
+  .site-bar-actions .ant-btn { font-size: 12px; padding: 0 6px; }
+  .sf-tab { padding: 4px 8px; font-size: 12px; }
+}
+
+/* ---------- 13. 浅色控制台（D 方向）----------
+   桌面：顶部状态条 + 左侧编号导航 + 网格背景 + 细线表格 + 运行日志。
+   手机：保留底部胶囊导航，侧栏与日志收起。 */
+@media (min-width: 761px) {
+  .container {
+    display: grid;
+    grid-template-columns: 168px minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    column-gap: 24px;
+    max-width: 1400px;
+    padding: 0 34px;
+  }
+  .app-header { grid-column: 1 / -1; }
+  .side-nav { grid-column: 1; grid-row: 2; }
+  .dashboard { grid-column: 2; grid-row: 2; }
+  .run-log { grid-column: 1 / -1; grid-row: 3; }
+  .bottom-nav, .theme-fab { display: none; }
+}
+
+/* 顶栏 */
+.app-header {
+  height: 62px;
+  padding: 0 !important;
+  margin-bottom: 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--theme-border) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  gap: 24px;
+}
+.app-header::after { display: none; }
+.app-header .brand-mark {
+  font-size: 15px;
+  letter-spacing: .1em;
+  color: var(--theme-accent);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+/* 「陌上尘」切换按钮：点一下隐藏/恢复 5 个指定站源，仅展示层 */
+.app-header .brand-mark .brand-toggle {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  font-weight: inherit;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.app-header .brand-mark .brand-toggle:hover {
+  background: var(--theme-input-bg);
+  border-color: var(--theme-border);
+}
+.app-header .brand-mark .brand-toggle.off {
+  color: var(--theme-muted);
+}
+.app-header .brand-path {
+  font-size: 11px;
+  color: var(--theme-muted);
+  letter-spacing: .04em;
+}
+.app-header .header-actions {
+  margin-left: auto;
+  gap: 8px;
+}
+.app-header .header-actions .ant-btn {
+  border-radius: 6px !important;
+  background: var(--theme-input-bg) !important;
+  border-color: var(--theme-border) !important;
+  color: var(--theme-text) !important;
+}
+.app-header .header-stat {
+  display: flex;
+  gap: 22px;
+  font-size: 11px;
+  color: var(--theme-muted);
+  flex-shrink: 0;
+  letter-spacing: .04em;
+}
+.app-header .header-stat b {
+  color: var(--ui-ok);
+  font-weight: 500;
+}
+.sys-led {
+  display: inline-block;
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--ui-ok);
+  margin-right: 7px;
+  vertical-align: 1px;
+}
+
+/* 左侧编号导航 */
+.side-nav {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--theme-border);
+  padding: 22px 0 0;
+  min-width: 0;
+}
+.side-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 16px;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--theme-muted);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: color .18s, background-color .18s, border-color .18s;
+}
+.side-nav-item:hover { color: var(--theme-text); background: var(--theme-panel-bg); }
+.side-nav-item.active {
+  color: var(--theme-accent);
+  border-left-color: var(--theme-accent);
+  background: var(--theme-panel-strong);
+}
+.side-nav-item .sn-no {
+  font-size: 10px;
+  color: var(--theme-muted);
+  opacity: .75;
+  width: 18px;
+  flex-shrink: 0;
+}
+.side-nav-item .sn-icon { font-size: 14px; flex-shrink: 0; }
+.side-nav-item .sn-label { white-space: nowrap; }
+.side-sys {
+  margin-top: 42px;
+  padding: 18px 16px 0;
+  border-top: 1px solid var(--theme-border);
+  font-size: 10px;
+  line-height: 2.1;
+  color: var(--theme-muted);
+}
+.side-sys b { color: var(--theme-text); font-weight: 500; }
+
+/* 运行日志 */
+.run-log {
+  border-top: 1px solid var(--theme-border);
+  margin-top: 18px;
+  padding: 8px 0 14px;
+  font-size: 10px;
+  line-height: 1.85;
+  color: var(--theme-muted);
+}
+
+/* 站源行：细线表格，编号由 CSS 计数器生成，不改 DOM */
+.site-manager { counter-reset: siterow; }
+.site-manager .site-row {
+  counter-increment: siterow;
+  border: 0 !important;
+  border-bottom: 1px solid var(--theme-border) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 10px 6px !important;
+  gap: 10px;
+}
+.site-manager .site-row::after {
+  content: counter(siterow, decimal-leading-zero);
+  order: -2;
+  font-size: 10px;
+  color: var(--theme-muted);
+  opacity: .8;
+  flex-shrink: 0;
+  width: 22px;
+}
+.site-manager .site-row:hover { background: var(--theme-panel-bg) !important; }
+.site-manager .site-row .site-name { font-size: 13px; }
+.site-manager .site-row .ant-tag { border-radius: 4px !important; }
+.site-manager .site-group {
+  background: transparent;
+  border: 0;
+}
+.site-manager .site-group-title {
+  font-size: 11px;
+  letter-spacing: .12em;
+  color: var(--theme-muted);
+  border-bottom: 1px solid var(--theme-border);
+  padding-bottom: 8px;
+}
+
+/* 手机端：侧栏/日志收起，回到第 12 节的底部胶囊布局 */
+@media (max-width: 760px) {
+  .side-nav, .run-log, .header-stat { display: none; }
+  .container { display: block; padding: 12px 12px calc(112px + env(safe-area-inset-bottom)); }
+  .app-header {
+    height: auto;
+    padding: 12px 14px !important;
+    margin-bottom: 14px !important;
+    border-bottom: 1px solid var(--theme-border) !important;
+    gap: 10px;
+  }
+  .app-header .brand-mark { font-size: 12px; }
+  .app-header .brand-path { font-size: 10px; }
+  .app-header .header-actions { margin-left: auto; }
+  .bottom-nav { display: flex; }
+  .site-manager .site-row::after { width: 18px; }
+}
+
+/* 日志固定在底部；网盘行与站源行统一成细线表格 */
+@media (min-width: 761px) {
+  .run-log {
+    position: fixed;
+    left: 202px;
+    right: 34px;
+    bottom: 0;
+    z-index: 80;
+    margin: 0;
+    padding: 8px 0 12px;
+    background: var(--theme-page-bg);
+  }
+  .container { padding-bottom: 64px; }
+}
+.pan-row {
+  border: 0 !important;
+  border-bottom: 1px solid var(--theme-border) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 10px 6px !important;
+}
+.pan-row:hover { background: var(--theme-panel-bg) !important; }
+.pan-quick,
+.dashboard-content .ant-card {
+  background: var(--theme-panel-bg) !important;
+  border: 1px solid var(--theme-border) !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+}
+
+/* 手机端 header 收尾：放到最后，避免被上面的 .header-stat 规则覆盖 */
+@media (max-width: 760px) {
+  .app-header .header-stat { display: none !important; }
+  .app-header .brand-path { display: none !important; }
+  .app-header .brand-mark { font-size: 11px !important; }
+  .app-header { gap: 8px !important; }
+  .app-header .header-actions .ant-btn {
+    padding: 0 8px !important;
+    font-size: 12px !important;
+  }
+}
+
+
+/* antd Alert 默认蓝框在暖灰底上很跳，统一成 D 方向的琥珀左边框 */
+.dashboard-content .ant-alert-info {
+  background: var(--theme-panel-bg) !important;
+  border: 1px solid var(--theme-border) !important;
+  border-left: 3px solid var(--theme-accent) !important;
+  border-radius: 6px !important;
+}
+.dashboard-content .ant-alert-info .ant-alert-icon,
+.dashboard-content .ant-alert-info .ant-alert-message {
+  color: var(--theme-accent) !important;
+}
+.dashboard-content .ant-alert-info .ant-alert-description {
+  color: var(--theme-text) !important;
+}
+
+
+body[data-color-scheme="white"]::before {
+  background-image:
+    linear-gradient(rgba(0, 0, 0, 0.018) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.018) 1px, transparent 1px);
+}
+body[data-color-scheme="paper"]::before,
+body[data-color-scheme="cream"]::before {
+  background-image:
+    linear-gradient(rgba(90, 70, 40, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(90, 70, 40, 0.03) 1px, transparent 1px);
+}
+
+/* 主题选择菜单 */
+.theme-menu-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 132px;
+}
+.theme-swatch {
+  width: 12px; height: 12px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
+.theme-check { margin-left: auto; color: var(--theme-accent); }
+
+/* 自实现的主题菜单：fixed 定位，避开 antd portal 在宿主 webview 里点不到的问题 */
+.theme-pop {
+  position: fixed;
+  z-index: 300;
+  min-width: 176px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  background: var(--theme-input-bg);
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+.theme-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--theme-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  &:hover { background: var(--theme-panel-strong); }
+  &.active { color: var(--theme-accent); background: var(--theme-panel-bg); }
+  .theme-swatch {
+    width: 12px; height: 12px;
+    border-radius: 3px;
+    flex-shrink: 0;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+  }
+  .theme-check { margin-left: auto; color: var(--theme-accent); }
+}
+.theme-inline.open {
+  background: var(--theme-panel-strong);
+  color: var(--theme-accent);
+}
+
+/* 带文字的配色按钮：比纯图标更醒目，桌面/手机都能直接看到「配色」入口 */
+.theme-inline-labeled {
+  width: auto;
+  height: 30px;
+  gap: 6px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.theme-inline-swatch {
+  width: 12px; height: 12px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+}
+.theme-inline-text { white-space: nowrap; line-height: 1; }
+
+
