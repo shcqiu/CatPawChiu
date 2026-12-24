@@ -74,6 +74,17 @@ function toVod(item, inReq, base) {
     return {...item, vod_pic: pic};
 }
 
+/** 上游 episodes_info 规范化（如「更新至第12集」→「更新至12集」） */
+const fixEpisodes = (v) => String(v ?? '').trim()
+    .replace(/更新至第(\d+)集/g, '更新至$1集')
+    .replace(/共(\d+)集/g, '全$1集')
+    .replace(/(\d+)集全/g, '全$1集');
+const remarksOf = (it) => {
+    const ep = fixEpisodes(it.episodes_info);
+    if (ep) return ep;
+    // 上游 episodes_info 全空时，不要把 sub 分类名塞进 vod_remarks（客户端把它当集数/更新状态位显示）
+    return [it.year, it.rate ? `${it.rate}分` : ''].filter(Boolean).join(' ');
+};
 const listOf = (items, inReq, base) => (Array.isArray(items) ? items : [])
     .map((it) => toVod(it, inReq, base))
     .filter(Boolean)
@@ -81,7 +92,7 @@ const listOf = (items, inReq, base) => (Array.isArray(items) ? items : [])
         vod_id: String(it.id),
         vod_name: textOf(it.title),
         vod_pic: it.vod_pic,
-        vod_remarks: [it.sub, it.year, it.rate ? `${it.rate}分` : ''].filter(Boolean).join(' '),
+        vod_remarks: remarksOf(it),
         vod_year: String(it.year || ''),
     }));
 
@@ -223,7 +234,7 @@ const resou = {
                     vod_id: id,
                     vod_name: title,
                     vod_pic: picVod?.vod_pic || '',
-                    vod_remarks: [subject.sub, subject.rate ? `${subject.rate}分` : ''].filter(Boolean).join(' '),
+                    vod_remarks: fixEpisodes(subject.episodes_info) || [subject.rate ? `${subject.rate}分` : ''].filter(Boolean).join(' '),
                     vod_year: String(subject.release_year || ''),
                     vod_area: textOf(subject.region),
                     vod_actor: (Array.isArray(subject.actors) ? subject.actors : []).map(textOf).join(' '),
@@ -239,6 +250,8 @@ const resou = {
 
         fastify.post('/play', panPlay);
         fastify.get('/proxy/:site/:what/:flag/:shareId/:fileId/:end', panProxy);
+        // 光鸭 3 段 /proxy/:mode/:key/:end（infinite/direct/redirect）由 Gy.play 生成，必须注册否则 404
+        fastify.get('/proxy/:mode/:key/:end', panProxy);
 
         /** 带门控 Cookie 取真海报；撞上门控占位图直接 404，不让假图混入 */
         fastify.get('/poster/:id.jpg', async (inReq, reply) => {

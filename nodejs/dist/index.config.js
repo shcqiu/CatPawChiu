@@ -54,7 +54,6 @@ var DEFAULT_SITE_ORDER = [
   { key: "nodejs_libvio", customName: "立播" },
   { key: "nodejs_resou" },
   { key: "nodejs_123ypzysq" },
-  { key: "nodejs_fourkmp", customName: "4KAV" },
   { key: "nodejs_anich" },
   { key: "nodejs_doubi" },
   { key: "nodejs_guazi" },

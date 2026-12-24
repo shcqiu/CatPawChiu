@@ -101,7 +101,7 @@ import {
 } from './util/spider-health.js';
 // 上游风格站源的插件包装：只保留 .server 语义与 detail/play 归一，不引入上游 runtime
 import {wrapApi} from "./spider/video/plugin-wrap.js";
-// 潇洒包移植的 4K 源（pomo_pan / tiantian_4k / fourkmp / yidong_4k；mino 已移除）
+// 潇洒包移植的 4K 源（pomo_pan / tiantian_4k / yidong_4k；mino / fourkmp 已移除）
 import pomoPan from './spider/video/pomo_pan.cjs';
 import gyweb from './spider/video/gyweb.js';
 import dongpian from './spider/video/dongpian.js';
@@ -111,7 +111,6 @@ import libvio from './spider/video/libvio.js';
 import jinpai from './spider/video/jinpai.js';
 import woniu from './spider/video/woniu.js';
 import tiantian4k from './spider/video/tiantian_4k.cjs';
-import fourkmp from './spider/video/fourkmp.cjs';
 import yidong4k from './spider/video/yidong_4k.cjs';
 // 网盘型站源（原盘·4K 等）要调宿主解析能力
 import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos} from './util/pan.js';
@@ -186,16 +185,12 @@ const buildSpiders = async (server) => {
         // 读不到就用内置默认值
         console.error('[router] 读取 /jsConfig 失败，沿用内置默认值:', e?.message || e);
     }
-    // 潇洒包移植的 4K 源；CATPAW_DISABLE_4K_EXTRA=1 时跳过源站易挂的 fourkmp（MiNO 已移除）
+    // 潇洒包移植的 4K 源（MiNO / fourkmp 已移除）
     const fourKExtra = [
         {meta: {...pomoPan.meta, name: '\uD83D\uDCBF原盘·4K'}, api: pomoPan.api},
         {meta: {...tiantian4k.meta, name: '\u2600\uFE0F天天 - 4K'}, api: tiantian4k.api},
-        {meta: {...fourkmp.meta, name: '\u25B6\uFE0FMM - 4K'}, api: fourkmp.api},
         {meta: {...yidong4k.meta, name: '\u2668\uFE0F移动 - 4K'}, api: yidong4k.api},
-    ].filter((spider) => {
-        if (String(process.env.CATPAW_DISABLE_4K_EXTRA || '') !== '1') return true;
-        return !['fourkmp'].includes(String(spider.meta.key));
-    });
+    ];
     spiders.push(...fourKExtra);
     spiders.push(
         DYXS2({key: 'duoduo', name: '多多', getUrls: getDuoduo, dbPath: '/domainSpeed/duoduo'}),

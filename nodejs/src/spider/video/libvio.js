@@ -19,6 +19,8 @@ import crypto from 'node:crypto';
 import req from '../../util/req.js';
 import { detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos } from '../../util/pan.js';
 import { TIMEOUT_LONG } from '../../util/timeouts.js';
+import { getIPAddress } from '../../util/network.js';
+import { getMainServerPort } from '../../danmu/config.js';
 
 const BASES = ['https://www.libvio.pw', 'https://libvio.host'];
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -181,6 +183,66 @@ const abs = (p) => {
     if (p.startsWith('//')) return 'https:' + p;
     return state.base + (p.startsWith('/') ? p : '/' + p);
 };
+
+/**
+ * 立播封面图床（img.meituan.net / img.vbing.me / mdn.alipay.com 等）在手机/电视盒客户端
+ * 常被防盗链、证书或查询串特殊字符（?url=https://...、fileid=A*...）拦截，表现为「不显示封面」。
+ * 统一改写成本源 /poster?u= 代理：服务端带 Referer 抓回原图再回字节，客户端只需访问猫源自身。
+ */
+function posterBase(inReq) {
+    const h = String(inReq?.headers?.['x-forwarded-host'] || inReq?.headers?.host || '').split(',')[0].trim();
+    const proto = String(inReq?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim() || 'http';
+    if (h && !/^(127\.0\.0\.1|localhost)(:|$)/i.test(h) && !/^\[?::1\]?(:|$)/.test(h)) {
+        return `${proto}://${h}`;
+    }
+    try {
+        return `http://${getIPAddress()}:${getMainServerPort(inReq?.server)}`;
+    } catch (_) {
+        return '';
+    }
+}
+function posterUrl(inReq, pic) {
+    const u = abs(String(pic || '').trim());
+    if (!/^https?:\/\//i.test(u)) return '';
+    const base = posterBase(inReq);
+    const prefix = String(inReq?.server?.prefix || '').replace(/\/$/, '');
+    if (!base || !prefix) return u;
+    return `${base}${prefix}/poster?u=${Buffer.from(u, 'utf8').toString('base64url')}`;
+}
+const mapPosters = (inReq, items) => (Array.isArray(items) ? items : [])
+    .map((it) => (it && it.vod_pic ? {...it, vod_pic: posterUrl(inReq, it.vod_pic)} : it));
+
+async function posterHandler(inReq, reply) {
+    const token = String(inReq.query?.u || '');
+    let u;
+    try { u = Buffer.from(token, 'base64url').toString('utf8'); } catch (_) { return reply.code(404).send(''); }
+    if (!/^https?:\/\//i.test(u)) return reply.code(404).send('');
+    let host;
+    try { host = new URL(u).hostname.toLowerCase(); } catch (_) { return reply.code(404).send(''); }
+    // 防 SSRF：禁止内网/回环/元数据地址，其余公网图床放行
+    if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)
+        || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || host === '::1' || host === '[::1]') {
+        return reply.code(404).send('');
+    }
+    try {
+        const r = await req.get(u, {
+            headers: {
+                'User-Agent': UA,
+                Referer: state.base + '/',
+                Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+            },
+            responseType: 'arraybuffer', timeout: 12000, validateStatus: () => true, proxy: false,
+        });
+        const buf = Buffer.from(r.data || []);
+        if (r.status !== 200 || buf.length < 100) return reply.code(404).send('');
+        return reply
+            .header('Content-Type', String(r.headers?.['content-type'] || 'image/jpeg'))
+            .header('Cache-Control', 'public, max-age=604800')
+            .send(buf);
+    } catch (_) {
+        return reply.code(404).send('');
+    }
+}
 
 function normalizeFallbackTitle(s) {
     return String(s == null ? '' : s)
@@ -446,7 +508,7 @@ async function category(inReq) {
     }
     const html = await fetchHtml(url);
     if (!html) return { page, pagecount: page, limit: 0, total: 0, list: [] };
-    const list = parseList(html);
+    const list = mapPosters(inReq, parseList(html));
     let pages = 1;
     const tail = html.match(/-(\d+)\.html"[^>]*>\s*尾页/);
     if (tail) pages = parseInt(tail[1], 10);
@@ -465,7 +527,7 @@ async function detail(inReq) {
     const vod = {
         vod_id: raw,
         vod_name: d.title || 'LIBVIO',
-        vod_pic: d.pic,
+        vod_pic: posterUrl(inReq, d.pic),
         vod_year: d.year,
         vod_actor: d.actor,
         vod_director: d.director,
@@ -518,7 +580,14 @@ async function playOnline(id) {
     const html = await fetchHtml(url);
     if (!html) throw new Error('LIBVIO 播放页获取失败');
     const m = html.match(/var\s+player_aaaa\s*=\s*(\{[\s\S]*?\})\s*<\/script>/);
-    if (!m) throw new Error('LIBVIO 播放参数获取失败');
+    if (!m) {
+        // 站点服务端鉴权门（lv-gate-stage NEED_LOGIN）：未登录时不下发 player_aaaa，
+        // 与其抛 500 让客户端 loading failed，不如给明确提示引导切线路。
+        if (/data-lv-gate-code="NEED_LOGIN"|请先登录|需登录后观看/.test(html)) {
+            return { parse: 0, url: '', msg: '当前线路需登录后观看，请切换其他线路' };
+        }
+        throw new Error('LIBVIO 播放参数获取失败');
+    }
     let data;
     try { data = JSON.parse(m[1]); } catch (e) { throw new Error('LIBVIO 播放参数解析失败'); }
     const target = clean(data.url || '').replace(/\\\//g, '/');
@@ -542,7 +611,7 @@ async function search(inReq) {
     const wd = inReq.body?.wd || '';
     if (!wd) return { list: [] };
     const html = await fetchHtml(`${state.base}/search/-------------.html?wd=${encodeURIComponent(wd)}`);
-    return { list: html ? parseList(html) : [] };
+    return { list: html ? mapPosters(inReq, parseList(html)) : [] };
 }
 
 export default {
@@ -554,6 +623,7 @@ export default {
         fastify.post('/detail', detail);
         fastify.post('/play', play);
         fastify.post('/search', search);
+        fastify.get('/poster', posterHandler);
         fastify.get('/proxy/:site/:what/:flag/:shareId/:fileId/:end', panProxy);
         fastify.get('/proxy/:mode/:key/:end', panProxy);
     },
