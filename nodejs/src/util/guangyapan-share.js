@@ -190,6 +190,11 @@ async function listOwn(server, access, parentId = '') {
 async function transfer(server, access, token, fileIds, names) {
     const parentId = await ensureDir(server, access);
     if (!parentId) throw new Error('创建转存目录失败');
+    // 2026-12-24：光鸭转存后会在自己网盘生成**全新 fileId**，不再等于分享里的 fileId；
+    // 且 play() 没有把 fileName 传进 playRefs，导致旧逻辑 names/fileIds 都匹配不到 →
+    // 明明已转存成功却一直轮询到「转存超时」。改为记录转存前已有 fileId，按差集定位新文件。
+    const before = await listOwn(server, access, parentId);
+    const beforeIds = new Set((before || []).map((it) => String(it.fileId)));
     const r = await callApi(server, '/userres/v1/restore_share', {accessToken: token, fileIds: [...new Set(fileIds)], parentId}, {access});
     const taskId = r.data?.taskId || r.data?.task_id || r.data?.data?.taskId || r.data?.data?.task_id || '';
     if (!taskId) throw new Error('转存失败');
@@ -198,8 +203,10 @@ async function transfer(server, access, token, fileIds, names) {
         const s = await callApi(server, '/userres/v1/get_task_status', {taskId}, {access});
         if (Number(s.data?.status) === 3) throw new Error('转存失败');
         const list = await listOwn(server, access, parentId);
-        const got = list.filter(it => names.includes(it.fileName) || fileIds.includes(it.fileId));
-        if (got.length >= fileIds.length) return got;
+        const fresh = (list || []).filter((it) => !beforeIds.has(String(it.fileId)));
+        const got = (fresh.length ? fresh : (list || []).filter((it) => names.includes(it.fileName) || fileIds.includes(it.fileId)))
+            .sort((a, b) => Number(b.utime || b.ctime || 0) - Number(a.utime || a.ctime || 0));
+        if (got.length && (Number(s.data?.status) === 2 || got.length >= fileIds.length)) return got;
         if (i === 23 && got.length) return got;
     }
     throw new Error('转存超时');
@@ -210,6 +217,11 @@ async function downloadUrl(server, access, fileId) {
     for (const path of ['/nd.bizuserres.s/v1/get_res_download_url', '/userres/v1/get_res_download_url']) {
         const r = await callApi(server, path, {fileId}, {access});
         const d = r.data || {};
+        // 2026-12-24：非会员账号用网页端 SDK 下大文件会返回 code:254，
+        // 透传真实原因，避免只报笼统「获取下载链接失败」让用户以为线路坏了。
+        if (Number(d.code) === 254) {
+            throw new Error(d.msg || '光鸭非会员下载大文件受限，请开通光鸭会员或换其他网盘线路');
+        }
         const url = String(d.data?.signedURL || d.signedURL || d.data?.signedUrl || d.signedUrl || '').trim();
         if (url) return {url, fileSize: Number(d.data?.fileSize || d.data?.size || d.fileSize || d.size || 0)};
     }

@@ -208,6 +208,10 @@ export async function proxy(inReq, _outResp) {
     } else if (site == 'guangyapan') {
         return await Gy.proxy(inReq, _outResp);
     }
+    // 3 段路由 /proxy/:mode/:key/:end（redirect/direct/infinite）由光鸭 Gy.play 生成，
+    // 不带 :site 参数；此前落到 panProxy 后所有分支都不匹配、直接返回 undefined → 200 空流。
+    // 与 push.js 保持一致，统一交给 Gy.proxy 处理（不影响带 :site 的夸克/百度等 6 段路由）。
+    if (!site) return await Gy.proxy(inReq, _outResp);
 }
 
 /** 线路名是否属于某个网盘（getPanName 可能返回 undefined，不能直接 startsWith） */

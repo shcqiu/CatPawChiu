@@ -1086,8 +1086,17 @@ async function pkResources(site, detailUrl) {
             throw err;
         }
         const rows = pkResourceLinks(text).filter((r) => /夸克|UC|迅雷|百度|115|123|移动|天翼|光鸭/i.test(r.platform));
-        // 站点一部片子常挂 100+ 条资源，每条 open.php 要 4s 且失败即过期。
-        // 在解析前先按平台限量（每家 2 条、共 8 条），再并发解析，避免详情拖到分钟级超时。
+        // 2026-12-24：站点一部片子常挂 100+ 条资源，且光鸭/迅雷往往排在前面；
+        // 迅雷本源无解析器、光鸭非会员下大文件受 code:254 限制，若按原始顺序限量取前 8 条，
+        // 默认线路会全是播不了的光鸭/迅雷。先按平台优先级排序，再限量（每家 2 条、共 8 条），
+        // 保证夸克/UC/百度/115 等可播网盘优先入选并排在客户端默认第一条。
+        const PK_PRIORITY = ['夸克', 'UC', '百度', '115', '123', '天翼', '移动', '阿里', '迅雷', '光鸭'];
+        const pkPri = (p) => {
+            const i = PK_PRIORITY.findIndex((k) => String(p || '').includes(k));
+            return i < 0 ? 8 : i;
+        };
+        rows.sort((a, b) => pkPri(a.platform) - pkPri(b.platform));
+        // 每条 open.php 要 4s 且失败即过期，解析前先限量，避免详情拖到分钟级超时。
         const perPan = new Map();
         const picked = [];
         for (const row of rows) {
