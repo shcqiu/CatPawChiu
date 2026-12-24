@@ -10,16 +10,16 @@
  *  3) 业务（scope=3）：61(search) / 62(detail) / 69(play)，请求体 deflateRaw +
  *     AES-256-GCM，外层再包一层 protobuf，字段1=request_id、字段2=密文。
  *  4) 版本守卫：服务端停用旧版本时返回降级提示，按 config 候选队列回退重试。
- *  5) 播放：优先可播直链，否则按 parser.server 走外部分发接口或协议内 play(69)；
- *     m3u8 经 /proxy 重写播放列表与分片地址，避免 Referer/UA 鉴权头丢失。
+ *  5) 播放：优先可播直链，否则按 parser.server 走外部分发接口或协议内 play(69)，
+ *     直接返回真实播放地址 + Referer/UA header（与参考版一致，不做本地代理，
+ *     避免把解析到保留段/内网段的公网 CDN 误判为不安全）。
+ *     detail 阶段并发探测每条线路首集，只下发能解析出地址的线路，避免 loading failed。
  *
- * 全部用 Node 原生 crypto/zlib/stream 实现，不引第三方 runtime。
+ * 全部用 Node 原生 crypto/zlib 实现，不引第三方 runtime。
  */
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import {Readable} from 'node:stream';
 import req from '../../util/req.js';
-import {assertSafeUrl} from '../../util/safe-url.js';
 
 /* ------------------------------ 常量 ------------------------------ */
 
@@ -594,161 +594,8 @@ async function doSearch(keyword, page = 1, categoryId = '', extra = {}) {
     }
 }
 
-/* ------------------------------ HLS 代理 ------------------------------ */
-
-function baseUrl(request) {
-    const host =
-        String(request.headers?.['x-forwarded-host'] || '').split(',')[0].trim() ||
-        String(request.headers?.host || '').split(',')[0].trim();
-    const proto =
-        String(request.headers?.['x-forwarded-proto'] || '').split(',')[0].trim() ||
-        String(request.protocol || '').trim() ||
-        (request.socket?.encrypted ? 'https' : 'http');
-    const prefix = String(request.server?.prefix || '').replace(/\/$/, '');
-    if (host) return `${proto}://${host}${prefix}`;
-    const address = request.server?.address?.();
-    if (address && typeof address === 'object') return `http://127.0.0.1:${address.port}${prefix}`;
-    return 'http://127.0.0.1:3000${prefix}';
-}
-
-function proxyUrl(base, sessionId, target, kind) {
-    const end = kind === 'hls' ? 'index.m3u8' : 'segment.bin';
-    return `${base}/proxy/${sessionId}/${kind}/${end}?url=${Buffer.from(target).toString('base64url')}`;
-}
-
-function rewriteHls(text, base, sessionId, mapUri) {
-    if (!String(text).trimStart().startsWith('#EXTM3U')) throw new Error('咕噜未返回 HLS 播放列表');
-    let nextVariant = false;
-    const resolve = (uri, kind) => {
-        if (uri.startsWith('data:')) return uri;
-        const absolute = new URL(uri, base).href;
-        if (!isHttp(absolute)) throw new Error('咕噜媒体协议不支持');
-        return mapUri(absolute, kind);
-    };
-    return String(text)
-        .split(/\r?\n/)
-        .map((line) => {
-            const trimmed = line.trim();
-            if (!trimmed) return line;
-            if (!trimmed.startsWith('#')) {
-                const out = resolve(trimmed, nextVariant ? 'hls' : 'media');
-                nextVariant = false;
-                return out;
-            }
-            if (trimmed.startsWith('#EXT-X-STREAM-INF:')) nextVariant = true;
-            const kind = /^#EXT-X-(?:SESSION-)?KEY:/.test(trimmed)
-                ? 'key'
-                : /^#EXT-X-MAP:/.test(trimmed)
-                  ? 'map'
-                  : /^#EXT-X-(?:MEDIA|I-FRAME-STREAM-INF|RENDITION-REPORT):/.test(trimmed)
-                    ? 'hls'
-                    : 'media';
-            return line.replace(/URI="([^"]+)"/g, (_, uri) => `URI="${resolve(uri, kind)}"`);
-        })
-        .join('\n');
-}
-
-function sniffMediaType(chunk, kind) {
-    if (kind === 'key') return 'application/octet-stream';
-    const head = chunk.subarray(0, 512);
-    const trimmed = head.toString('utf8').trimStart();
-    const looksLikeError =
-        head.subarray(0, 3).equals(Buffer.from([255, 216, 255])) ||
-        head.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ||
-        /^(?:GIF8|RIFF....WEBP)/s.test(head.toString('latin1')) ||
-        /^<(?:!doctype|html|\?xml|svg)/i.test(trimmed);
-    if (looksLikeError) throw new Error('咕噜媒体返回图片或网页');
-    if (head[0] === 71 && head[188] === 71) return 'video/mp2t';
-    if (/^(?:ftyp|styp|moof|moov|sidx)$/.test(head.subarray(4, 8).toString())) return 'video/mp4';
-    return 'application/octet-stream';
-}
-
-async function handleProxy(request, reply, store) {
-    const {session: sessionId, kind} = request.params;
-    const entry = store.get(sessionId);
-    const target = Buffer.from(String(request.query.url || ''), 'base64url').toString();
-
-    if (!entry || entry.expires < Date.now()) {
-        return reply.code(410).send('播放地址已过期，请重新播放');
-    }
-    if (!isHttp(target) || !['hls', 'media', 'key', 'map'].includes(kind)) {
-        return reply.code(400).send('无效媒体地址');
-    }
-    try {
-        await assertSafeUrl(target, {allowPrivate: false, allowLoopback: false});
-    } catch (_) {
-        return reply.code(400).send('媒体地址不被允许');
-    }
-
-    entry.expires = Date.now() + 6 * 36e5;
-    const headers = {...entry.header};
-    if (kind !== 'hls' && request.headers.range) headers.Range = request.headers.range;
-
-    try {
-        if (kind === 'hls') {
-            const res = await req.get(target, {
-                headers,
-                timeout: 15000,
-                responseType: 'text',
-                maxContentLength: 4 * 1024 * 1024,
-            });
-            const finalUrl = res.request?.res?.responseUrl || target;
-            const body = rewriteHls(res.data, finalUrl, sessionId, (uri, k) =>
-                proxyUrl(entry.base, sessionId, uri, k)
-            );
-            return reply
-                .type('application/vnd.apple.mpegurl')
-                .header('Cache-Control', 'no-store')
-                .send(body);
-        }
-
-        const res = await req.get(target, {headers, timeout: 15000, responseType: 'stream'});
-        const stream = res.data;
-        const iterator = stream[Symbol.asyncIterator]();
-        try {
-            const chunks = [];
-            let size = 0;
-            while (size < 512) {
-                const item = await iterator.next();
-                if (item.done) break;
-                chunks.push(item.value);
-                size += item.value.length;
-            }
-            const first = Buffer.concat(chunks);
-            if (!first.length) throw new Error('空媒体响应');
-            reply.code(res.status).type(sniffMediaType(first, kind));
-            for (const name of ['content-range', 'accept-ranges']) {
-                if (res.headers[name]) reply.header(name, res.headers[name]);
-            }
-            return reply.send(
-                Readable.from(
-                    (async function* () {
-                        try {
-                            yield first;
-                            for (let item = await iterator.next(); !item.done; item = await iterator.next()) {
-                                yield item.value;
-                            }
-                        } catch (_) {
-                            throw new Error('咕噜媒体传输中断');
-                        } finally {
-                            stream.destroy();
-                        }
-                    })()
-                )
-            );
-        } catch (err) {
-            stream.destroy();
-            throw err;
-        }
-    } catch (_) {
-        return reply.code(502).send('咕噜媒体获取失败');
-    }
-}
-
-/* ------------------------------ 路由 ------------------------------ */
 
 function registerRoutes(app) {
-    const streams = new Map();
 
     async function list(categoryId, page, extra = {}) {
         const result = await doSearch('', page, categoryId, extra);
@@ -803,9 +650,13 @@ function registerRoutes(app) {
             detail = await protocol.detail(id);
         }
         if (!detail) return {list: []};
+        // 并发探测每条线路首集能否解析出播放地址，只下发可用线路，避免点开即 loading failed。
+        // 结果按 vod_id 缓存 10 分钟，避免重复翻详情时反复探测。
+        const usable = await probeUsableSources(detail);
         const playFrom = [];
         const playBlocks = [];
         for (const source of detail.sources) {
+            if (!usable.has(source.code)) continue;
             const episodes = source.episodes.map((ep) => {
                 const encoded = `${ep.id}@${source.parser_id}@${detail.name}@${ep.index}`;
                 return `${cleanName(ep.name || `第${ep.index}集`)}$${encoded}`;
@@ -838,61 +689,98 @@ function registerRoutes(app) {
         let id = request.body?.id;
         if (Array.isArray(id)) id = id[0];
         id = String(id || '').trim();
-        let rawId = id;
-        let parserId = 0;
-        try {
-            const parts = id.split('@');
-            rawId = parts[0];
-            parserId = Number.parseInt(parts[1] || '0', 10) || 0;
-        } catch (_) { /* 保持原值 */ }
-
-        let url = isPlayableUrl(rawId) ? rawId : '';
-        if (!url && parserId) {
-            await protocol.ensureBoot();
-            const parser = protocol.parsers[parserId] || {};
-            if (parser.url && !parser.server) {
-                try {
-                    const target = parser.url.includes('{url}')
-                        ? parser.url.replace('{url}', encodeURIComponent(rawId))
-                        : parser.url + encodeURIComponent(rawId);
-                    const res = await req.get(target, {
-                        headers: {'User-Agent': UA},
-                        timeout: 15000,
-                    });
-                    const data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-                    const extracted = extractPlayUrl(data, parser.result_key || 'url');
-                    if (extracted) url = extracted;
-                } catch (_) { /* 继续走协议内解析 */ }
-            }
-            if (!url) {
-                try {
-                    url = await protocol.play(parserId, rawId);
-                } catch (_) {
-                    protocol.sessionId = '';
-                    protocol.sessionKey = Buffer.alloc(0);
-                    try {
-                        await protocol.ensureBoot();
-                        url = await protocol.play(parserId, rawId);
-                    } catch (_2) { url = ''; }
-                }
-            }
-        }
-        const header = playHeader(url || rawId);
+        const url = await resolvePlayUrl(id);
+        const header = playHeader(url || id.split('@')[0]);
         if (!isHttp(url)) {
             return {parse: 0, url: '', header: JSON.stringify(header), msg: '当前线路暂无可用播放地址，请切换其他线路'};
         }
-        if (!/\.m3u8(?:[?#]|$)/i.test(url)) {
-            return {parse: 0, url, header: JSON.stringify(header)};
-        }
-        for (const [key, entry] of streams) if (entry.expires < Date.now()) streams.delete(key);
-        if (streams.size >= 64) streams.delete(streams.keys().next().value);
-        const sessionId = crypto.randomBytes(12).toString('hex');
-        const base = baseUrl(request);
-        streams.set(sessionId, {base, header, expires: Date.now() + 6 * 36e5});
-        return {parse: 0, url: proxyUrl(base, sessionId, url, 'hls'), header: JSON.stringify(header)};
+        return {parse: 0, url, header: JSON.stringify(header)};
     });
+}
 
-    app.get('/proxy/:session/:kind/:end', (request, reply) => handleProxy(request, reply, streams));
+/** 解析选集编码 → 真实播放地址（可播直链 / 外部分发 / 协议内 play(69)） */
+async function resolvePlayUrl(id) {
+    let rawId = id;
+    let parserId = 0;
+    try {
+        const parts = id.split('@');
+        rawId = parts[0];
+        parserId = Number.parseInt(parts[1] || '0', 10) || 0;
+    } catch (_) { /* 保持原值 */ }
+
+    let url = isPlayableUrl(rawId) ? rawId : '';
+    if (!url && parserId) {
+        await protocol.ensureBoot();
+        const parser = protocol.parsers[parserId] || {};
+        if (parser.url && !parser.server) {
+            try {
+                const target = parser.url.includes('{url}')
+                    ? parser.url.replace('{url}', encodeURIComponent(rawId))
+                    : parser.url + encodeURIComponent(rawId);
+                const res = await req.get(target, {
+                    headers: {'User-Agent': UA},
+                    timeout: 12000,
+                });
+                const data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+                const extracted = extractPlayUrl(data, parser.result_key || 'url');
+                if (extracted) url = extracted;
+            } catch (_) { /* 继续走协议内解析 */ }
+        }
+        if (!url) {
+            try {
+                url = await protocol.play(parserId, rawId);
+            } catch (_) {
+                protocol.sessionId = '';
+                protocol.sessionKey = Buffer.alloc(0);
+                try {
+                    await protocol.ensureBoot();
+                    url = await protocol.play(parserId, rawId);
+                } catch (_2) { url = ''; }
+            }
+        }
+    }
+    return isHttp(url) ? url : '';
+}
+
+const probeCache = new Map();
+
+/** 并发探测每条线路首集是否有可用播放地址（并发 4，单条 5s 预算） */
+async function probeUsableSources(detail) {
+    const key = String(detail.id || '');
+    const cached = probeCache.get(key);
+    if (cached && cached.expires > Date.now()) return cached.set;
+    const allCodes = new Set(detail.sources.map((s) => s.code));
+    const usable = new Set();
+    let probeErrors = 0;
+    const queue = [...detail.sources];
+    const workers = Array.from({length: Math.min(4, queue.length)}, async () => {
+        while (queue.length) {
+            const source = queue.shift();
+            if (!source || !source.episodes.length) continue;
+            // 首集本身就是可播直链的线路无需探测，直接保留
+            if (isPlayableUrl(source.episodes[0].id)) {
+                usable.add(source.code);
+                continue;
+            }
+            const ep = source.episodes[0];
+            const encoded = `${ep.id}@${source.parser_id}@${detail.name}@${ep.index}`;
+            try {
+                const url = await Promise.race([
+                    resolvePlayUrl(encoded),
+                    new Promise((_, rej) => setTimeout(() => rej(new Error('probe timeout')), 5000)),
+                ]);
+                if (url) usable.add(source.code);
+            } catch (_) {
+                probeErrors += 1; /* 该线路不可用或探测受限 */
+            }
+        }
+    });
+    await Promise.all(workers);
+    // 优雅降级：探测整体失败（如上游 429 / 网络抖动）时不误杀线路，保留全部交给播放器切换
+    const result = usable.size >= 2 ? usable : allCodes;
+    for (const [k, v] of probeCache) if (v.expires < Date.now()) probeCache.delete(k);
+    if (usable.size >= 2) probeCache.set(key, {set: result, expires: Date.now() + 30 * 60 * 1000});
+    return result;
 }
 
 function extractPlayUrl(value, preferredKey = 'url') {
