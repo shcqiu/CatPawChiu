@@ -7,11 +7,12 @@
  * 信封格式：{__catpaw: 1, at: <毫秒>, host: <标识>, data: <配置库>}
  * 也兼容直接上传的裸配置文件（「导出」的 JSON），pull 时会自动识别。
  *
- * 注意：/webdav 自身配置与 /webdavBackup 本地快照**不参与备份**，
+ * 注意：/webdav 自身配置、/webdavBackup 与 /backupSnapshot 本地快照**不参与备份**，
  * 否则每次 push 都会把上一次的快照一起塞进去，文件无限膨胀。
  */
 import req from '../util/req.js';
 import {mergeLocalCredentials} from '../util/credential-store.js';
+import {cleanExportConfig} from '../util/config-export.js';
 import {TIMEOUT_SLOW} from '../util/timeouts.js';
 
 const DB = '/webdav';
@@ -129,13 +130,10 @@ const patch = async (server, values) => {
     }
 };
 
-/** 剥离自身配置与本地快照，避免备份自增长 */
-const exportData = async (server) => {
+/** 剥离自身配置与本地快照（含 backupSnapshot），避免备份自增长 */
+export const exportData = async (server) => {
     const all = await server.db.getData('/');
-    const out = JSON.parse(JSON.stringify(all || {}));
-    delete out.webdav;
-    delete out.webdavBackup;
-    return out;
+    return cleanExportConfig(all, ['webdav', 'webdavBackup']);
 };
 
 const parseRemote = (text) => {

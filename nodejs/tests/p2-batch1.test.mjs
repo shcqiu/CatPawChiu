@@ -1,11 +1,14 @@
 /**
- * P2 第1批护栏测试：只锁定现有行为，不改变运行代码。
+ * P2 护栏测试：第1批锁定现有行为；第2批在此基础上把 WebDAV 导出
+ * 排除 backupSnapshot 的 todo 改为正式断言（共享 cleanExportConfig）。
  * 覆盖备份导出/导入/快照恢复、JS 文件名校验、站源下发列表契约。
  * 全部使用假 DB / 假数据，不访问真实站源，不使用真实凭证。
  */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import backup from '../src/website/backup.js';
+import {exportData as webdavExportData} from '../src/website/webdav.js';
+import {cleanExportConfig} from '../src/util/config-export.js';
 import {safeJsName, keyOf, maxUploadBytes} from '../src/util/js-dir-sources.js';
 import {buildVideoSiteList} from '../src/util/site-list.js';
 
@@ -237,6 +240,41 @@ test('buildVideoSiteList：hideSensitive 只过滤下发，不影响全量列表
     assert.deepEqual(hidden.map((s) => s.key), ['a']);
 });
 
-// 第2批待修：WebDAV 导出目前未排除 backupSnapshot（见 P2 方案）。
-// 本批不改运行代码，先用 todo 标记，修复时把 todo 改为正式断言。
-test('WebDAV 导出应排除 backupSnapshot', {todo: 'P2 第2批修复'}, () => {});
+test('WebDAV 导出：排除 backupSnapshot 与自身配置，其余分组原样保留', async () => {
+    const original = {
+        sites: {list: [{key: 'a'}]},
+        quark: {cookie: 'fake-cookie'},
+        webdav: {url: 'http://dav.example', username: 'u', password: 'fake-pass'},
+        webdavBackup: {at: 1, data: {sites: {list: []}}},
+        backupSnapshot: {at: 2, data: {sites: {list: []}, quark: {cookie: 'old-cookie'}}},
+    };
+    const db = new FakeDb(original);
+    const out = await webdavExportData({db});
+    assert.equal('backupSnapshot' in out, false);
+    assert.equal('webdav' in out, false);
+    assert.equal('webdavBackup' in out, false);
+    assert.deepEqual(out, {
+        sites: {list: [{key: 'a'}]},
+        quark: {cookie: 'fake-cookie'},
+    });
+    // 导出清理只作用于副本，不改动库里的原配置
+    assert.deepEqual(db.data, original);
+});
+
+test('cleanExportConfig：默认只排除 backupSnapshot，额外排除项按需叠加且不改原对象', () => {
+    const original = {
+        sites: {list: [{key: 'a'}]},
+        webdav: {url: 'http://dav.example'},
+        backupSnapshot: {at: 1, data: {}},
+    };
+    // 备份导出行为不变：只去快照，WebDAV 配置仍随备份走
+    assert.deepEqual(cleanExportConfig(original), {
+        sites: {list: [{key: 'a'}]},
+        webdav: {url: 'http://dav.example'},
+    });
+    assert.deepEqual(cleanExportConfig(original, ['webdav']), {
+        sites: {list: [{key: 'a'}]},
+    });
+    assert.deepEqual(cleanExportConfig(null), {});
+    assert.deepEqual(original.backupSnapshot, {at: 1, data: {}});
+});
