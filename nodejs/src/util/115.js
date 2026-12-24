@@ -233,19 +233,24 @@ export async function play(inReq) {
   const [share_code, receive_code, file_id] = String(id).split('*');
   // 未配置 / 未登录 115：接口会直接返回登录超时，没必要再发请求。
   // 统一走下面的失败提示，避免把 undefined 丢进 decrypt() 抛 cryptic TypeError。
-  const loginHint = () => {
+  // 2026-12-24：115 服务端对非 VIP 账号额度用尽会返回「本月存储额度不足，升级VIP可继续接收」，
+  // 这不是登录失效，重新扫码登录无法解决。按失败原因给准确 toast，避免误导用户反复扫码。
+  const toast = (message) => {
     try {
       globalThis.messageToDart?.({
         action: 'toast',
-        opt: {
-          message: '115 登录已失效，请在【配置中心 → 网盘】里重新扫码登录 115 后再播放',
-          duration: 5,
-        },
+        opt: {message, duration: 5},
       });
     } catch (_) { /* 独立实例无 Dart 通道时忽略 */ }
   };
+  const QUOTA_RE = /额度不足|存储额度|接收额度|升级\s*VIP|开通\s*VIP|容量不足/i;
   const fail = (msg) => {
-    loginHint();
+    const tip = QUOTA_RE.test(msg)
+        ? '115 本月存储/接收额度不足，需升级 VIP 或更换 115 账号（重新扫码登录无法解决）'
+        : (/未登录|登录已失效|登录超时|990001/i.test(msg)
+            ? '115 登录已失效，请在【配置中心 → 网盘】里重新扫码登录 115 后再播放'
+            : msg);
+    toast(tip);
     return {parse: 0, url: [], msg, error: msg};
   };
   if (!cookie) return fail('115 未登录：请在配置中心 → 网盘里扫码登录 115');
@@ -267,10 +272,13 @@ export async function play(inReq) {
   } catch (e) {
     return fail(`115 下链请求失败：${e?.message || e}`);
   }
-  // 登录超时 / Cookie 失效时接口返回 {state:false, errno:990001, msg:'登录超时…'}，没有 data。
+  // 登录超时 / Cookie 失效 / 额度不足时接口返回 {state:false, ...}，没有 data。
   // 旧代码直接 decrypt(undefined) 抛 TypeError，客户端只看到「没有播放接口」。
   if (!response?.data || response?.state === false || response?.errno === 990001) {
     const reason = response?.msg || response?.error || '登录超时';
+    if (QUOTA_RE.test(reason)) {
+      return fail(`115 存储额度不足（${reason}），请升级 VIP 或更换 115 账号，重新扫码登录无效`);
+    }
     return fail(`115 登录已失效（${reason}），请在配置中心 → 网盘里重新扫码登录 115`);
   }
   let resData;
