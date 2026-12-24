@@ -1,4 +1,4 @@
-/* ===== 红果增强补丁（借鉴 hongguo_glass_v24 / hongguo_local 的 4 项能力）=====
+/* ===== 红果增强补丁（借鉴 hongguo_glass_v24 / hongguo_local 的 5 项能力）=====
  * 追加在 module.exports = nzr 之前，覆盖压缩体顶层函数绑定，不改压缩体本身。
  * 由 tools/build-hongguo.cjs 读取本文件自动注入，重新生成不丢。
  *
@@ -6,6 +6,7 @@
  * 2) 封面签名 URL 过期检测：提前 30s 判定过期，转稳定 byteimg 缩略图
  * 3) 分级超时：video_model/detail 85s，分类/榜单/搜索 45s，其余 30s（显式 timeout 优先）
  * 4) 弹幕：去掉 extra.nodanmu，配合 router.js 注入内置红果弹幕源
+ * 5) 详情/播放空响应风控自愈：Dz 层空响应跨窗口重试 + P_e 层真实换设备重试
  */
 (function () {
   // 1) H.264 兼容优先
@@ -78,5 +79,41 @@
     const r = await _Jes(t);
     if (r && r.extra && 'nodanmu' in r.extra) delete r.extra.nodanmu;
     return r;
+  };
+
+  // 5) 详情/播放空响应风控自愈：
+  //    根因：红果 video_detail / video_model 偶发返回 HTTP 200 但响应体为空（短时风控），
+  //    ezr 首轮空响应后虽会调 P_e(n, oldDeviceId) 请求换设备重试，但原 P_e 里 MGr 一次性
+  //    置位后跳过重新注册，导致重试仍是同一被风控设备、且两轮挤在同一瞬间，用户点开即
+  //    「拉不到视频」（health 记录：红果详情获取失败（已重试）：HTTP 200，响应体为空）。
+  //    修复（均只在空响应/换设备时触发，正常请求零开销）：
+  //      a) Dz 层对 video_detail/video_model 的 HTTP 200 空响应延迟 200ms 换签名重试 1 次；
+  //      b) P_e 层收到「换掉当前 device_id」请求时，先延迟 250ms 跨过风控窗口，
+  //         再强制 its() 重新注册新设备并落盘，让 ezr 第二轮真正换身份重试。
+  const _DzEmpty = Dz;
+  Dz = async function (t, e = {}) {
+    const u = String(t || '');
+    const r = await _DzEmpty(t, e);
+    if (r && r.status === 200 && !(r.data && String(r.data).trim()) && /video_model|video_detail/i.test(u)) {
+      await new Promise((res) => setTimeout(res, 200));
+      return _DzEmpty(t, e);
+    }
+    return r;
+  };
+
+  const _P_e = P_e;
+  P_e = async function (t, e = "") {
+    if (e && Rz(e) && e === Fs.device_id) {
+      await new Promise((res) => setTimeout(res, 250));
+      try {
+        const fresh = await its();
+        if (fresh && Rz(fresh.device_id) && Rz(fresh.iid)) {
+          Fs = {...Fs, ...fresh};
+          try { await t.db?.push(`${t.prefix}/device`, fresh); } catch (_) {}
+          return;
+        }
+      } catch (_) { /* 换设备失败则回退原逻辑 */ }
+    }
+    return _P_e(t, e);
   };
 })();
