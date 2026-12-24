@@ -137,6 +137,153 @@ var Es=He(require("node:crypto"),1),Omt=require("node:zlib"),UGr=require("node:s
     }
     return _P_e(t, e);
   };
+
+  // 6) 设备注册域名 log.snssdk.com 的 DNS 自愈：
+  //    本机系统 DNS 对 log.snssdk.com 的 CNAME 链（bytedns1→kunlunhuf→queniuyk）
+  //    解析失败报 ENOTFOUND，导致 its() 设备注册失败、detail 直接报「红果请求失败：ENOTFOUND」。
+  //    修复：Dz 层对 log.snssdk.com 用阿里/腾讯 DoH 解析真实 A 记录，注入 config.lookup
+  //    绑定真实 IP（仅对该域名生效），多 IP 逐个 failover；正常请求零开销。
+  const _DzLog = Dz;
+  const hgDns = require("node:dns");
+  const LOG_DOH = {ips: [], at: 0};
+  async function logDohIps() {
+    if (LOG_DOH.ips.length && Date.now() - LOG_DOH.at < 60000) return LOG_DOH.ips;
+    for (const u of ["https://223.5.5.5/resolve", "https://223.6.6.6/resolve", "https://doh.pub/dns-query"]) {
+      try {
+        const r = await we.get(u, {params: {name: "log.snssdk.com", type: "A"},
+          headers: {Accept: "application/dns-json"}, timeout: 4000, proxy: false, validateStatus: () => true});
+        const j = typeof r.data === "string" ? JSON.parse(r.data) : (r.data || {});
+        const ips = (Array.isArray(j.Answer) ? j.Answer : [])
+          .filter((a) => Number(a.type) === 1 && /^\d+\.\d+\.\d+\.\d+$/.test(String(a.data || "")))
+          .map((a) => a.data);
+        if (ips.length) { LOG_DOH.ips = ips; LOG_DOH.at = Date.now(); return ips; }
+      } catch (_) {}
+    }
+    return LOG_DOH.ips || [];
+  }
+  function logLookup(ip) {
+    return (hostname, options, cb) => {
+      if (typeof options === "function") { cb = options; options = {}; }
+      options = options || {};
+      if (String(hostname).toLowerCase() === "log.snssdk.com") {
+        if (options.all) return cb(null, [{address: ip, family: 4}]);
+        return cb(null, ip, 4);
+      }
+      return hgDns.lookup(hostname, options, cb);
+    };
+  }
+  Dz = async function (t, e = {}) {
+    const u = String(t || "");
+    if (!/log\.snssdk\.com/i.test(u)) return _DzLog(t, e);
+    let ips = await logDohIps();
+    if (!ips.length) ips = ["39.130.166.132", "36.147.3.164", "39.130.166.134", "111.47.223.51"];
+    let lastErr;
+    for (const ip of ips.slice(0, 6)) {
+      try {
+        return await _DzLog(t, {...e, lookup: logLookup(ip), family: 4});
+      } catch (err) {
+        lastErr = err;
+        if (!/ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|NETWORK_ERROR|ECONNABORTED/i.test(String(err?.message || err?.code || ""))) throw err;
+      }
+    }
+    throw lastErr;
+  };
+
+  // 7) 详情接口切换到 v5 GET 签名体系：
+  //    上游 2026-11-23 起旧 V4 x-gorgon/旧 medusa 打 /novel/player/video_detail/v1/
+  //    返回 HTTP 200 空体（content-length: 0, server: volc-dcdn, x-dsa-origin-status: 200），
+  //    导致 detail 一直「拉不到剧集」。参考「红果弹幕版.py」的 v5 链路，
+  //    GET /reading/bookapi/video_tab/video_detail/v1/ + X-Helios + X-Medusa(field 21=312)
+  //    可直接复用猫源已有持久化设备（Fs.device_id/iid）拿到完整剧集列表，
+  //    返回结构与原 Ges 解析完全一致；v5 失败时回退原 V4 链路兜底。
+  const _Ges = Ges;
+  const v5Sign = require("./hongguo-v5-sign.cjs");
+  const V5_DETAIL_API = "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/video_detail/v1/";
+  const V5_DETAIL_UA = "com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)";
+  async function v5DetailJson(seriesId, t) {
+    if (!/^\d+$/.test(String(Fs.device_id || "")) || !/^\d+$/.test(String(Fs.iid || ""))) {
+      try {
+        const fresh = await its();
+        if (fresh && Rz(fresh.device_id) && Rz(fresh.iid)) {
+          Fs = {...Fs, ...fresh};
+          try { await t.db?.push(`${t.prefix}/device`, fresh); } catch (_) {}
+        }
+      } catch (_) {}
+    }
+    const values = {
+      aid: "8662", app_name: "novelread",
+      version_code: "73932", version_name: "7.3.9.32",
+      update_version_code: "73932", manifest_version_code: "73932",
+      os: "android", ssmix: "a", channel: "update_64",
+      device_platform: "android", device_type: "25053RT47C",
+      device_brand: "Redmi", os_version: "16", os_api: "36",
+      ac: "wifi", language: "zh", host_abi: "arm64-v8a",
+      device_id: String(Fs.device_id || ""), iid: String(Fs.iid || ""),
+      video_series_id: String(seriesId), vs_id_type: "1", source: "7",
+    };
+    const url = V5_DETAIL_API + "?" + v5Sign.encodeV5Query(values);
+    const ts = Math.floor(Date.now() / 1000);
+    const who = {
+      device_id: values.device_id, os_version: "16", device_type: "25053RT47C",
+      channel: "update_64", version_name: "7.3.9.32",
+    };
+    const headers = {
+      "User-Agent": V5_DETAIL_UA, "Accept": "application/json",
+      "X-Khronos": String(ts),
+      "X-SS-STUB": v5Sign.md5(Buffer.alloc(0)).toString("hex").toUpperCase(),
+      "X-Helios": v5Sign.heliosV5(ts),
+      "X-Medusa": v5Sign.medusaV5(url, null, ts, who),
+    };
+    const r = await Dz(url, {headers, method: "GET", timeout: 20000});
+    if (r.status !== 200 || !String(r.data || "").trim()) throw new Error("v5 详情空响应");
+    const j = Fm(r.data);
+    if (!j || !j?.data?.video_data || !Array.isArray(j.data.video_data.video_list)) {
+      throw new Error("v5 详情结构无效");
+    }
+    return j;
+  }
+  Ges = function (t) {
+    let e = t.body?.id, r = Pi(Array.isArray(e) ? e[0] : e);
+    if (!/^\d+$/.test(r)) return {list: []};
+    return fS(lS, `detail:${r}`, async () => {
+      let n;
+      try {
+        n = await v5DetailJson(r, t);
+      } catch (_) {
+        n = await ezr(zGr, {series_id: r}, {}, t.server, "详情获取", (x) => x);
+      }
+      let i = n?.data?.video_data;
+      if (!Array.isArray(i?.video_list)) throw new Error("剧集详情结构无效");
+      let s = [...new Set(i.video_list.filter((o) => /^\d+$/.test(Pi(o?.vid)))
+        .sort((o, c) => Number(o.vid_index || 0) - Number(c.vid_index || 0))
+        .map((o) => Pi(o.vid)))];
+      if (!s.length) throw new Error("详情没有有效剧集");
+      let a = Mmt({...i, series_id: r, tags: Fm(i.category_schema)});
+      return a.vod_actor = (Array.isArray(i.celebrities) ? i.celebrities : [])
+        .map((o) => Pi(o?.nickname)).filter(Boolean).join("/"),
+        a.vod_play_from = "红果",
+        a.vod_play_url = s.map((o, c) => `第${c + 1}集$${o}`).join("#"),
+        {list: [a]};
+    });
+  };
+
+  // 8) 播放空响应给出可操作的网络提示：
+  //    App 取流口 video_model 在当前出口 IP 下被火山 DSA 静默拦截（HTTP 200 空体，
+  //    x-dsa-origin-status: 200），连官方客户端同 Signed 请求亦如此，属出口 IP 风控
+  //    而非代码缺陷。把晦涩的「HTTP 200，响应体为空」改写成明确提示，网络/节点恢复后
+  //    原播放主链自动生效，无需改代码。
+  const _JesPlay = Jes;
+  Jes = async function (t) {
+    try {
+      return await _JesPlay(t);
+    } catch (err) {
+      const msg = String(err?.message || err || "");
+      if (/响应体为空|未返回播放数据|HTTP 200/.test(msg)) {
+        throw new Error("红果播放接口被当前网络出口风控拦截（HTTP 200 空响应），请切换网络或代理节点后重试");
+      }
+      throw err;
+    }
+  };
 })();
 
 module.exports = nzr;
