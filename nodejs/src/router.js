@@ -27,7 +27,8 @@ import nai11 from "./spider/video/nai11.js";
 import {getCache, getGroupOrder, getHideSensitive} from "./website/sites.js";
 import {getCache as getDanmuSetting, getAnimePref} from "./website/danmu.js";
 // 内置弹幕服务（移植 huangxd-/danmu_api）：/danmaku、/api/v2/*、/bili-danmu 都由这里挂上
-import {registerDanmuService, getDanmuServiceStatus, setDanmuServiceConfig, withBuiltinDanmuUrls} from "./danmu/service.js";
+import {registerDanmuService, withBuiltinDanmuUrls} from "./danmu/service.js";
+import {registerDanmuStatus, lastDanmu, resetLastDanmu} from "./danmu-status.js";
 import {biliDanmuHandler} from "./danmu/bili.js";
 // 弹幕请求也走统一实例：keepAlive 复用连接（同一集反复播放/多个弹幕源轮询），
 // 且自带「证书报错才降级重试」的兜底 —— 原来直接 axios.get，遇到自签证书的弹幕源直接失败
@@ -352,17 +353,6 @@ const pruneDanmu = () => {
     }
 };
 
-/** 最近一次自动匹配弹幕的结果，供 /danmu/last 与配置页排查 */
-const lastDanmu = {
-    at: 0,
-    name: '',
-    episodeNumber: '',
-    matched: '',
-    sourceName: '',
-    count: 0,
-    error: '',
-};
-
 /**
  * 弹幕自动推送：从请求里取站源裸 key（去掉 nodejs_ 前缀）。
  * 静态路由 key 在 req.params.key；动态兜底路由也是 :key；再兜底从 URL 路径解析。
@@ -611,13 +601,7 @@ export const resetRouterCaches = () => {
     spiderCacheAt = 0;
     dynamicRoutes.clear();
     danmuInfo.clear();
-    lastDanmu.at = 0;
-    lastDanmu.name = '';
-    lastDanmu.episodeNumber = '';
-    lastDanmu.matched = '';
-    lastDanmu.sourceName = '';
-    lastDanmu.count = 0;
-    lastDanmu.error = '';
+    resetLastDanmu();
     clearJsDirCache();
     danmuSettingCache = null;
 };
@@ -945,24 +929,7 @@ export default async function router(fastify, {db, config: serverConfig}) {
 
     registerKyHot(fastify)
 
-    fastify.get('/danmu/last', async (request, reply) => {
-        reply.send({code: 0, data: lastDanmu})
-    })
-
-    // 内置弹幕服务的状态：配置页排障用（令牌只回显掩码）
-    fastify.get('/danmu/service', async (request, reply) => {
-        reply.send({code: 0, data: getDanmuServiceStatus(request.server)})
-    })
-
-    // 改服务参数（端口/令牌/上游源/缓存目录）：写 DB 的 /danmu/service，重启后生效
-    fastify.post('/danmu/service', async (request, reply) => {
-        const next = await setDanmuServiceConfig(request.server, request.body || {})
-        reply.send({
-            code: 0,
-            data: next,
-            message: '已保存；端口与缓存目录的改动在下次启动后生效',
-        })
-    })
+    registerDanmuStatus(fastify)
 
     // B 站弹幕直取：B 站源播放时由播放器带 url 过来
     fastify.get('/bili-danmu', biliDanmuHandler)
