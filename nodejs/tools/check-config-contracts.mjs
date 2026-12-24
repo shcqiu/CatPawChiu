@@ -10,7 +10,7 @@
  * 本脚本只做**静态源码检查**，不启动服务、不发网络请求：
  *   1. 扫描 src/website/*.js 里所有 `fastify.get('/config', ...)`；
  *   2. 在该路由块里确认出现了 `code: 0`；
- *   3. 顺带检查 router.js 里配置页用的 /danmu/service 与 /danmu/last。
+ *   3. 顺带检查 danmu-status.js 里配置页用的 /danmu/service 与 /danmu/last。
  *
  * 这样既能覆盖通过 cfgPlugins 动态注册的接口（tgsou / pansou），
  * 又不会像运行时探测那样因为某个源需要参数而误报。
@@ -24,7 +24,7 @@ const root = path.resolve(here, '..');
 const websiteDir = path.join(root, 'src', 'website');
 const indexFile = path.join(websiteDir, 'index.js');
 const cfgPluginFile = path.join(websiteDir, 'spider-cfg.js');
-const routerFile = path.join(root, 'src', 'router.js');
+const danmuStatusFile = path.join(root, 'src', 'danmu-status.js');
 
 const read = (file) => readFileSync(file, 'utf8');
 
@@ -94,12 +94,12 @@ for (const file of files) {
     }
 }
 
-// 配置页还会直接读这两条；它们定义在 router.js 而不是 website 插件里
-const routerSrc = read(routerFile);
+// 配置页还会直接读这两条；它们定义在 danmu-status.js 而不是 website 插件里
+const danmuStatusSrc = read(danmuStatusFile);
 for (const endpoint of ['/danmu/service', '/danmu/last']) {
-    const index = routerSrc.indexOf(`fastify.get('${endpoint}'`);
-    const ok = index >= 0 && /code\s*:\s*0/.test(routeBlock(routerSrc, index));
-    checks.push({endpoint: `/website${endpoint}`, file: 'src/router.js', ok});
+    const index = danmuStatusSrc.indexOf(`fastify.get('${endpoint}'`);
+    const ok = index >= 0 && /code\s*:\s*0/.test(routeBlock(danmuStatusSrc, index));
+    checks.push({endpoint: `/website${endpoint}`, file: 'src/danmu-status.js', ok});
 }
 
 console.log('配置接口契约检查（GET 必须返回 {code:0,data}）：');
