@@ -2,6 +2,7 @@
 // 详情直接给 m3u8 直链，播放 parse:0。站点成人向，归「十八」分类受「陌上尘」隐藏按钮控制。
 
 import req from '../../util/req.js';
+import {createHlsProxy, reqOrigin} from '../../util/hls-proxy.js';
 
 const KEY = 'fycr';
 const NAME = '绯夜';
@@ -36,24 +37,32 @@ async function api(params) {
 const clean = (v) => String(v ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const pageOf = (v) => Math.max(1, Number.parseInt(v, 10) || 1);
 
-function toVod(v) {
+// 封面图床直连慢且单图近 800KB，客户端常加载不出；改走本机 /pic 代理 + 内存缓存
+const picCache = new Map();
+function picUrl(inReq, url) {
+    const u = clean(url);
+    if (!/^https?:\/\//i.test(u) || !inReq) return u;
+    return `${reqOrigin(inReq)}/spider/${KEY}/3/pic?url=${encodeURIComponent(u)}`;
+}
+
+function toVod(v, inReq) {
     return {
         vod_id: String(v.vod_id),
         vod_name: clean(v.vod_name),
-        vod_pic: clean(v.vod_pic),
+        vod_pic: picUrl(inReq, v.vod_pic),
         vod_remarks: clean(v.vod_remarks) || clean(v.vod_time).slice(0, 10),
         vod_year: /^\d{4}$/.test(clean(v.vod_year)) ? clean(v.vod_year) : clean(v.vod_time).slice(0, 4),
         type_name: clean(v.type_name),
     };
 }
 
-function pageResult(d, page) {
+function pageResult(d, page, inReq) {
     return {
         page: Number(d.page || page),
         pagecount: Number(d.pagecount || page),
         limit: Number(d.limit || 20),
         total: Number(d.total || 0),
-        list: (d.list || []).map(toVod).filter((v) => v.vod_id && v.vod_name),
+        list: (d.list || []).map((v) => toVod(v, inReq)).filter((v) => v.vod_id && v.vod_name),
     };
 }
 
@@ -70,23 +79,50 @@ async function classes() {
 export default {
     meta: {key: KEY, name: NAME, type: 3},
     api: async (fastify) => {
+        // 播放走 HLS 代理：出口择优 + 分片预取/缓存，缓解源站 CDN 直连卡顿
+        const proxy = createHlsProxy(fastify, {
+            key: KEY, type: 3, allowDirect: false,
+            headers: {'User-Agent': UA, Referer: 'https://fycr.pages.dev/'},
+        });
+        fastify.get('/pic', async (inReq, reply) => {
+            const u = clean(inReq.query?.url);
+            let host = '';
+            try { host = new URL(u).hostname; } catch { /* invalid */ }
+            if (!/^https?:\/\//i.test(u) || !/(^|\.)lbp\d+\.top$/i.test(host)) {
+                return reply.code(400).send('bad pic url');
+            }
+            const hit = picCache.get(u);
+            if (hit && Date.now() - hit.at < 30 * 60 * 1000) {
+                return reply.header('Content-Type', hit.ct).header('Cache-Control', 'public, max-age=86400').send(hit.buf);
+            }
+            const r = await req.get(u, {
+                responseType: 'arraybuffer', timeout: 20000, validateStatus: () => true,
+                headers: {'User-Agent': UA, Referer: 'https://fycr.pages.dev/'},
+            });
+            if (r.status !== 200) return reply.code(502).send('pic fetch failed');
+            const buf = Buffer.from(r.data || []);
+            const ct = String(r.headers['content-type'] || 'image/jpeg');
+            picCache.set(u, {buf, ct, at: Date.now()});
+            while (picCache.size > 200) picCache.delete(picCache.keys().next().value);
+            return reply.header('Content-Type', ct).header('Cache-Control', 'public, max-age=86400').send(buf);
+        });
         fastify.post('/init', async () => ({}));
-        fastify.post('/home', async () => {
+        fastify.post('/home', async (inReq) => {
             const [cls, d] = await Promise.all([classes().catch(() => []), api({ac: 'videolist', pg: 1})]);
-            return {class: cls, filters: {}, list: pageResult(d, 1).list};
+            return {class: cls, filters: {}, list: pageResult(d, 1, inReq).list};
         });
         fastify.post('/category', async (inReq) => {
             const id = clean(inReq.body?.id);
             const page = pageOf(inReq.body?.page);
             const d = await api({ac: 'videolist', pg: page, ...(id ? {t: id} : {})});
-            return pageResult(d, page);
+            return pageResult(d, page, inReq);
         });
         fastify.post('/search', async (inReq) => {
             const wd = clean(inReq.body?.wd);
             const page = pageOf(inReq.body?.page);
             if (!wd) return {page, pagecount: 1, limit: 20, total: 0, list: []};
             const d = await api({ac: 'videolist', pg: page, wd});
-            return pageResult(d, page);
+            return pageResult(d, page, inReq);
         });
         fastify.post('/detail', async (inReq) => {
             const ids = (Array.isArray(inReq.body?.id) ? inReq.body.id : [inReq.body?.id])
@@ -95,7 +131,7 @@ export default {
             const d = await api({ac: 'detail', ids: ids.join(',')});
             return {
                 list: (d.list || []).map((v) => ({
-                    ...toVod(v),
+                    ...toVod(v, inReq),
                     vod_actor: clean(v.vod_actor),
                     vod_director: clean(v.vod_director),
                     vod_area: clean(v.vod_area),
@@ -109,7 +145,7 @@ export default {
         fastify.post('/play', async (inReq) => {
             const id = clean(inReq.body?.id);
             if (!/^https?:\/\//i.test(id)) throw new Error('绯夜播放地址无效，请重新打开详情');
-            return {parse: 0, url: id, header: {'User-Agent': UA, Referer: 'https://fycr.pages.dev/'}};
+            return {parse: 0, url: proxy.proxyUrl(inReq, id), header: {'User-Agent': UA}};
         });
     },
 };
