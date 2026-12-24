@@ -2,7 +2,7 @@
 // 详情直接给 m3u8 直链，播放 parse:0。站点成人向，归「十八」分类受「陌上尘」隐藏按钮控制。
 
 import req from '../../util/req.js';
-import {createHlsProxy, reqOrigin} from '../../util/hls-proxy.js';
+import {createHlsProxy} from '../../util/hls-proxy.js';
 
 const KEY = 'fycr';
 const NAME = '绯夜';
@@ -37,13 +37,16 @@ async function api(params) {
 const clean = (v) => String(v ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 const pageOf = (v) => Math.max(1, Number.parseInt(v, 10) || 1);
 
-// 封面图床直连慢且单图近 800KB，客户端常加载不出；改走本机 /pic 代理 + 内存缓存
-const picCache = new Map();
+// 封面直出图床原始 URL（与官网 app.js 一致）：本机 /pic 代理对 *.lbp*.top / *.slp*.top
+// 无法握手（SNI 被阻断），强制走代理反而让「客户端本身能连图床」的场景也全部裂图。
+// 因此默认直出，交由客户端按自身网络加载；/pic 仅作可选兜底端点保留。
 function picUrl(inReq, url) {
-    const u = clean(url);
-    if (!/^https?:\/\//i.test(u) || !inReq) return u;
-    return `${reqOrigin(inReq)}/spider/${KEY}/3/pic?url=${encodeURIComponent(u)}`;
+    return clean(url);
 }
+
+// 可选兜底端点：/pic 代理（默认直出，仅当客户端主动调用时使用）
+const picCache = new Map();
+const PIC_HOST_RE = /(^|\.)(lbp|slp)\d+\.top$/i;
 
 function toVod(v, inReq) {
     return {
@@ -88,23 +91,27 @@ export default {
             const u = clean(inReq.query?.url);
             let host = '';
             try { host = new URL(u).hostname; } catch { /* invalid */ }
-            if (!/^https?:\/\//i.test(u) || !/(^|\.)lbp\d+\.top$/i.test(host)) {
+            if (!/^https?:\/\//i.test(u) || !PIC_HOST_RE.test(host)) {
                 return reply.code(400).send('bad pic url');
             }
             const hit = picCache.get(u);
             if (hit && Date.now() - hit.at < 30 * 60 * 1000) {
                 return reply.header('Content-Type', hit.ct).header('Cache-Control', 'public, max-age=86400').send(hit.buf);
             }
-            const r = await req.get(u, {
-                responseType: 'arraybuffer', timeout: 20000, validateStatus: () => true,
-                headers: {'User-Agent': UA, Referer: 'https://fycr.pages.dev/'},
-            });
-            if (r.status !== 200) return reply.code(502).send('pic fetch failed');
-            const buf = Buffer.from(r.data || []);
-            const ct = String(r.headers['content-type'] || 'image/jpeg');
-            picCache.set(u, {buf, ct, at: Date.now()});
-            while (picCache.size > 200) picCache.delete(picCache.keys().next().value);
-            return reply.header('Content-Type', ct).header('Cache-Control', 'public, max-age=86400').send(buf);
+            try {
+                const r = await req.get(u, {
+                    responseType: 'arraybuffer', timeout: 8000, validateStatus: () => true,
+                    headers: {'User-Agent': UA, Referer: 'https://fycr.pages.dev/'},
+                });
+                if (r.status === 200) {
+                    const buf = Buffer.from(r.data || []);
+                    const ct = String(r.headers['content-type'] || 'image/jpeg');
+                    picCache.set(u, {buf, ct, at: Date.now()});
+                    while (picCache.size > 200) picCache.delete(picCache.keys().next().value);
+                    return reply.header('Content-Type', ct).header('Cache-Control', 'public, max-age=86400').send(buf);
+                }
+            } catch (_) { /* 本机图床不可达时回退到客户端直连 */ }
+            return reply.redirect(302, u);
         });
         fastify.post('/init', async () => ({}));
         fastify.post('/home', async (inReq) => {
