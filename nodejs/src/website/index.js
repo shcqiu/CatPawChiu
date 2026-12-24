@@ -52,7 +52,33 @@ function scheduleCredentialBackup(server) {
   credentialBackupTimer.unref?.();
 }
 
+
+/**
+ * 配置中心基础安全头（P2 第 5 批）。
+ * CSP 只用 report-only：先观察不拦截，避免误伤内联脚本/CDN/扫码页；
+ * 确认无违规报告后再考虑转正式策略。nosniff 与 Referrer-Policy 不影响现有页面。
+ */
+export const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy-report-only':
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://lib.baomitu.com; "
+    + "style-src 'self' 'unsafe-inline' https://lib.baomitu.com; img-src 'self' data: https:; "
+    + "connect-src 'self' https:; font-src 'self' data: https://lib.baomitu.com; "
+    + "object-src 'none'; base-uri 'self'",
+};
+
+export function applySecurityHeaders(reply) {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    if (!reply.getHeader(name)) reply.header(name, value);
+  }
+}
+
 export default async function website(fastify) {
+  fastify.addHook('onSend', (request, reply, payload, done) => {
+    try { applySecurityHeaders(reply); } catch (_) {}
+    done(null, payload);
+  });
   // 任何登录/凭证写入成功后，1.5 秒内把凭证快照落到 catpaw_data 根目录
   fastify.addHook('onResponse', (request, reply, done) => {
     try {
