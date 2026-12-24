@@ -3,13 +3,62 @@
  * 依赖：douer-kit.js 提供请求层（we/OV）、cheerio（ot）、文本工具（k0/pr/XI/jN）与网盘解析（ur/xr/lr）。
  */
 import {we, ot, k0, pr, XI, jN, OV, Y3e, ur, xr, lr, zx, Oi} from './douer-kit.js';
+import https from 'node:https';
+import tls from 'node:tls';
+import dns from 'node:dns';
 
-var oft="https://hanxiaoquan.hanju.workers.dev",dGi="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36",fGi=[{type_id:"0",type_name:"\u97E9\u5267"},{type_id:"1",type_name:"\u97E9\u5F71"},{type_id:"2",type_name:"\u65E5\u97E9\u7EFC"},{type_id:"3",type_name:"\u65E5\u97E9\u6F2B"},{type_id:"100",type_name:"\u70ED\u95E8"}];
+// 上游采集 worker 的真实业务域名是 hanxiaoquan.hanju.workers.dev，但其 SNI 在部分网络
+// 被阻断（TLS 握手直接 ECONNRESET）。同一 Cloudflare Worker 另绑了 api.hanju.workers.dev，
+// 其 SNI 畅通且指向同一后台，靠 HTTP Host 头路由到韩小圈 worker。
+// 因此：TLS SNI 固定用 apiSNI，HTTP Host 头保持 bizHost，Origin/Referer 保持 bizHost。
+var oft="https://hanxiaoquan.hanju.workers.dev",apiSNI="api.hanju.workers.dev",bizHost="hanxiaoquan.hanju.workers.dev",dGi="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36",fGi=[{type_id:"0",type_name:"\u97E9\u5267"},{type_id:"1",type_name:"\u97E9\u5F71"},{type_id:"2",type_name:"\u65E5\u97E9\u7EFC"},{type_id:"3",type_name:"\u65E5\u97E9\u6F2B"},{type_id:"100",type_name:"\u70ED\u95E8"}];
+var fallbackIps=['67.228.235.91','202.182.98.125','208.43.237.140','104.21.8.172','172.67.157.186'];
+var ipCache={ips:[],at:0};
 function cft(t){return String(t||"").replace(/\/+$/,"")}
 function Tg(t){return String(t||"").replace(/\s+/g," ").trim()}
 function pGi(t){let e=String(t||"").trim();return e?e.startsWith("//")?"https:"+e:/^https?:\/\//i.test(e)?e:cft(oft)+(e.startsWith("/")?e:"/"+e):""}
-function cFr(){let t=cft(oft);return{"User-Agent":dGi,Accept:"application/json, text/plain, */*","Content-Type":"application/json",Origin:t,Referer:t+"/"}}
-async function uft(t,e,r=3e4){let n=await we(cft(oft)+t,{method:"post",headers:cFr(),data:e||{},timeout:r,responseType:"json"});return typeof n.data=="string"?JSON.parse(n.data):n.data||{}}
+function cFr(){let t=cft(oft);return{"Host":bizHost,"User-Agent":dGi,Accept:"application/json, text/plain, */*","Content-Type":"application/json",Origin:t,Referer:t+"/"}}
+async function apiIps(){
+    if(ipCache.ips.length&&Date.now()-ipCache.at<60000)return ipCache.ips;
+    let ips=[];
+    for(const doh of ['https://223.5.5.5/resolve','https://doh.pub/dns-query']){
+        try{
+            let r=await we.get(doh,{params:{name:apiSNI,type:'A'},headers:{Accept:'application/dns-json'},timeout:3000,proxy:false,validateStatus:()=>true});
+            let d=typeof r.data==='string'?JSON.parse(r.data):(r.data||{});
+            let a=(Array.isArray(d.Answer)?d.Answer:[]).filter(x=>Number(x.type)===1&&/^\d+\.\d+\.\d+\.\d+$/.test(String(x.data||''))).map(x=>x.data);
+            if(a.length){ips=a;break;}
+        }catch(_){}
+    }
+    if(!ips.length){try{ips=await new Promise(res=>dns.resolve4(apiSNI,(e,a)=>res(e?[]:a)));}catch(_){}}
+    ips=Array.from(new Set([...ips,...fallbackIps]));
+    if(ips.length){ipCache.ips=ips;ipCache.at=Date.now();}
+    return ips;
+}
+function agentFor(ip){
+    let agent=new https.Agent({rejectUnauthorized:false,keepAlive:false});
+    agent.createConnection=(opts,cb)=>{
+        opts.servername=apiSNI;opts.host=ip;
+        let s=tls.connect({host:ip,port:443,servername:apiSNI,rejectUnauthorized:false});
+        s.once('secureConnect',()=>cb(null,s));
+        s.once('error',e=>cb(e));
+        return s;
+    };
+    return agent;
+}
+async function uft(t,e,r=3e4){
+    let ips=await apiIps(),lastErr;
+    for(const ip of ips.slice(0,5)){
+        try{
+            let n=await we('https://'+apiSNI+t,{method:"post",headers:cFr(),data:e||{},timeout:r,
+                httpsAgent:agentFor(ip),proxy:false,validateStatus:()=>true,transformResponse:[x=>x]});
+            let d=typeof n.data==='string'?JSON.parse(n.data):n.data;
+            if(d&&d.code!==undefined&&Number(d.code)!==200){lastErr=new Error('code '+d.code);continue;}
+            return d||{};
+        }catch(err){lastErr=err;}
+    }
+    if(lastErr)throw lastErr;
+    return {};
+}
 function lft(t){return{vod_id:String(t?.vod_id||""),vod_name:Tg(t?.vod_name),vod_pic:pGi(t?.vod_pic),vod_remarks:Tg(t?.vod_remarks||t?.vod_class),vod_year:Tg(t?.vod_year),vod_director:Tg(t?.vod_director),vod_actor:Tg(t?.vod_actor),vod_content:Tg(t?.vod_content)}}
 function MN(t){return String(t||"").toLowerCase().replace(/\s+/g,"").replace(/[·•・\-—_:：,，.。'"“”‘’!?！？()（）\[\]【】]/g,"")}
 function hGi(t,e){let r=MN(e),n=MN(t?.vod_name),i=MN(t?.vod_remarks),s=MN(t?.vod_actor),a=MN(t?.vod_director),o=MN(t?.vod_content);return r?n===r?1e4:n.startsWith(r)?8e3-n.length:n.includes(r)?6e3-n.indexOf(r):i.includes(r)?2500-i.indexOf(r):s.includes(r)?1800-s.indexOf(r):a.includes(r)?1500-a.indexOf(r):o.includes(r)?500-o.indexOf(r):0:0}
