@@ -14,6 +14,7 @@
  * 2026-12-23（二）：再次从「陌上尘」运行库 /sites/list 反向同步，共 91 条
  *             （含 dmghg 改名「共和」、dongpian 改名「片帝」、听友/蜻蜓FM/喜马拉雅 归「音乐」、
  *              小唐 归「短剧」、localjs 与 步兵营 顺序对调，新增蜻蜓FM/喜马拉雅/小唐）。
+ * 2026-12-24：追加悦听吧、易听书网（均归「音乐」），共 93 条。
  * 同步范围：顺序 + customName + group。
  * enable（启停）不写进种子：空库时种子会被当成已保存列表参与启用过滤，带 enable 会导致 /config 下发 0 个源；
  *       用户当前的启停状态已在 DB 的 /sites/list 里，运行时优先，不受影响。
@@ -110,5 +111,7 @@ export const DEFAULT_SITE_ORDER = [
     {key: 'nodejs_javrate'},
     {key: 'nodejs_qingting', customName: '蜻蜓FM', group: '音乐'},
     {key: 'nodejs_ximalaya', customName: '喜马拉雅', group: '音乐'},
+    {key: 'nodejs_yuetingba', customName: '悦听吧', group: '音乐'},
+    {key: 'nodejs_yitingshu', customName: '易听书网', group: '音乐'},
     {key: 'nodejs_xiaotang', customName: '小唐', group: '短剧'},
 ];

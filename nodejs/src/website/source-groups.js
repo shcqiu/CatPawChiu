@@ -70,8 +70,8 @@ const SEARCH = ['jjsou', 'quanpansou', 'pansou', 'mipan', 'wanpan', 'gyweb'];
 // kafei（咖啡）在配置端归到「直播」区，跟随部署库
 const LIVE = ['kafei', 'live', 'douyu', 'huya', 'douyinlive', 'BiliLive', 'weishi'];
 
-/** 有声 / 音乐区：2026-12-23 用户在配置端把听友、蜻蜓FM、喜马拉雅归入「音乐」 */
-const MUSIC = ['tingyoufm', 'qingting', 'ximalaya'];
+/** 有声 / 音乐区：2026-12-23 用户在配置端把听友、蜻蜓FM、喜马拉雅归入「音乐」；2026-12-24 新增悦听吧、易听书网 */
+const MUSIC = ['tingyoufm', 'qingting', 'ximalaya', 'yuetingba', 'yitingshu'];
 
 /**
  * 「十八」分类：整类受配置中心「陌上尘」按钮控制。

@@ -125,6 +125,8 @@ var DEFAULT_SITE_ORDER = [
   { key: "nodejs_javrate" },
   { key: "nodejs_qingting", customName: "蜻蜓FM", group: "音乐" },
   { key: "nodejs_ximalaya", customName: "喜马拉雅", group: "音乐" },
+  { key: "nodejs_yuetingba", customName: "悦听吧", group: "音乐" },
+  { key: "nodejs_yitingshu", customName: "易听书网", group: "音乐" },
   { key: "nodejs_xiaotang", customName: "小唐", group: "短剧" }
 ];
 
