@@ -1,14 +1,17 @@
 /**
- * 咕噜（gulu）— 从「豆儿」包同名实现移植。
+ * 咕噜（gulu）— 参考「咕噜咕噜」T3 Python 蜘蛛源完整移植的 v2 自研协议。
  *
- * 这是一套带握手的自研协议：
- *  1) 握手：客户端生成 ECDH P-256 密钥对，把公钥+版本+设备信息 protobuf 化后
- *     deflate + AES-256-CBC（随机 key/iv）随请求头发给服务端；
- *     服务端回包同样解密，取 ECDH 共享密钥派生两级 HMAC 作为后续会话密钥。
- *  2) 业务：命令号 3 下的 61(search)/62(detail)/66(list) 子命令，
- *     请求体 deflateRaw + AES-256-GCM，外层再包一层 protobuf。
- *  3) 播放：非 m3u8 直链直接回；m3u8 走 /proxy 路由重写播放列表和分片地址，
- *     这样带 Referer/UA 的限制不会丢，也能避开跨域。
+ * 协议要点：
+ *  1) 握手：客户端生成 P-256 ECDH 密钥对，把公钥 + 协议版本 + 能力集 protobuf 化后
+ *     deflate + AES-256-CBC（随机 handshake_key/iv）随请求头发给服务端；
+ *     服务端回包同样解密，取 ECDH 共享 x 坐标派生两级 HMAC 作为后续会话密钥。
+ *  2) boot（method=0, scope=1）：下发 players（频道码→解析器）与 parsers（解析接口表），
+ *     并从配置子消息采纳服务端最新版版本号， adhered 后同会话 re-boot。
+ *  3) 业务（scope=3）：61(search) / 62(detail) / 69(play)，请求体 deflateRaw +
+ *     AES-256-GCM，外层再包一层 protobuf，字段1=request_id、字段2=密文。
+ *  4) 版本守卫：服务端停用旧版本时返回降级提示，按 config 候选队列回退重试。
+ *  5) 播放：优先可播直链，否则按 parser.server 走外部分发接口或协议内 play(69)；
+ *     m3u8 经 /proxy 重写播放列表与分片地址，避免 Referer/UA 鉴权头丢失。
  *
  * 全部用 Node 原生 crypto/zlib/stream 实现，不引第三方 runtime。
  */
@@ -21,70 +24,40 @@ import {assertSafeUrl} from '../../util/safe-url.js';
 /* ------------------------------ 常量 ------------------------------ */
 
 const ENDPOINT = 'http://103.45.132.22:19987/app/bn/v2';
-const UA = 'Dalvik/2.1.0 (Linux; U; Android 11; Pixel 4)';
-const CLASS_LIST = [
-    ['8', '电影'],
-    ['9', '电视剧'],
-    ['10', '综艺'],
-    ['11', '动漫'],
-    ['12', '短剧'],
-    ['6', '纪录片'],
-].map(([id, name]) => ({type_id: id, type_name: name}));
-
-/** 第三方解析接口：按线路 ID 前缀选 */
-const PARSE_APIS = [
-    ['CO4K_', 'https://co4k.1ljx.com:32010/api/?key=6db7285d-c228-4cee-918e-67a01ef7c3f8&url='],
-    ['rose_', 'https://co4k.1ljx.com:32010/api/?key=6db7285d-c228-4cee-918e-67a01ef7c3f8&url='],
-    ['NBY-', 'https://api.nbyjson.top:7788/api/?key=8LJohkjTZHC2F9ct48&url='],
-    ['qsvip-', 'https://jf.hxx2023.cc/api?key=Uw5rZokFSAywqcLN&url='],
-    ['qingshan-', 'https://jf.hxx2023.cc/api?key=Uw5rZokFSAywqcLN&url='],
-    ['JP-', 'http://111.170.58.215:4470/api.php?id='],
-    ['xfy-', 'http://172.247.189.48:7788/dsxt/api.php?user=xt&key=969632c8da19b3ef8c56e5b51011d5e0&j=19227eae77225a30&url='],
-];
-
-const SOURCE_NAMES = {
-    dyttm3u8: '电影天堂',
-    bfzym3u8: '暴风资源',
-    lzm3u8: '量子资源',
-    ffm3u8: '非凡资源',
-    qq: '腾讯视频',
-    qiyi: '爱奇艺',
-    youku: '优酷',
-    newxfyun: '咕噜4K',
-    xfyun: '咕噜4K二线',
-    CO4K: '咕哝4K超清',
-    jplink: '金牌极速',
-    rose: '玫瑰4K',
-    NBY: '蚂蚁资源',
-    qsvip: '旋风VIP',
-    qingshan: '青山资源',
+const HOST = 'http://103.45.132.22:19987';
+const UA = 'Dart/3.10 (dart:io)';
+const APP_VERSION = '2.3.0';
+const BUILD_NUMBER = '20109';
+const APP_SIGNATURE = '32E0AB4FF93A29CE0E6F0BFB01F2F1B788E76262731F3F30F509CB822428ED58';
+const DEVICE_BUILD = 'pangu-build-component-system-513739-s9vkd-rlxnj-p3rhm';
+const VERSION_GUARD_MARKERS = ('__v99_ glgl.tv 111.170.58.215 shu.jpg').split(' ');
+const FALLBACK_PARSERS = {
+    28: {name: '咕噜咕噜', url: 'http://111.170.58.215:5499/api.php?id=', mode: 'json', result_key: 'url', server: false},
 };
 
-/** 握手成功后探活请求里上报的客户端信息（protobuf 字节） */
-const DEVICE_INFO = (() => {
-    const buf = (fields) =>
-        Buffer.concat(
-            fields.map(([no, value]) => {
-                if (typeof value === 'number' || typeof value === 'bigint') {
-                    return Buffer.concat([encodeVarint(no * 8), encodeVarint(value)]);
-                }
-                const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
-                return Buffer.concat([encodeVarint(no * 8 + 2), encodeVarint(bytes.length), bytes]);
-            })
-        );
-    return buf([
-        [1, 'v2'],
-        [2, 'android'],
-        [3, 'gulu'],
-        [4, buf([
-            [1, '咕噜咕噜'],
-            [2, '2.3.0'],
-            [3, 'com.asjdhjhd.mgd.p5'],
-            [4, 'ac5255c0b1c436df1790e011b772bc1f'],
-            [5, '20127'],
-        ])],
-    ]);
-})();
+const CLASS_LIST = [
+    ['1', '电影'],
+    ['2', '电视剧'],
+    ['3', '综艺'],
+    ['4', '动漫'],
+    ['5', '短剧'],
+    ['60', '直播'],
+].map(([id, name]) => ({type_id: id, type_name: name}));
+
+const PLAY_ORDER = [
+    '咕噜4K', '菲乐4K', '鲸宝4K', '神话', '臻影4K', '精品2K',
+    '鲸宝2K', '短剧2K', '天堂', '☆讯飞☆', '☆奇趣☆', '☆果汁☆',
+    '☆酷萌☆', '☆哔哩☆', '咖啡', '量子', '非凡', '暴风', '蚂蚁',
+    '小熊', '海外', '花旗',
+];
+
+const FILTER_GENRES = ['动作', '喜剧', '爱情', '科幻', '恐怖', '剧情', '战争', '犯罪', '悬疑', '动画', '冒险', '奇幻', '惊悚', '家庭'];
+const FILTER_AREAS = ['大陆', '香港', '台湾', '美国', '日本', '韩国', '英国', '法国', '泰国', '印度'];
+const FILTER_YEARS = Array.from({length: 14}, (_, i) => String(2026 - i));
+const FILTER_LANGS = ['国语', '粤语', '英语', '韩语', '日语', '泰语', '闽南语'];
+const FILTER_SORTS = [['月热门', 'vod_hits_month'], ['周热门', 'vod_hits_week'], ['日热门', 'vod_hits_day'], ['最新', 'vod_time'], ['评分', 'vod_score']];
+const PROMO_MARKS = ('glgl.tv 下载地址 版本已失效 shu.jpg').split(' ');
+const NO_REFERER_HOSTS = ['picovr.com', 'ppvod', 'drive.quark.cn'];
 
 /* ------------------------------ protobuf 极简编解码 ------------------------------ */
 
@@ -99,16 +72,30 @@ function encodeVarint(input) {
     return Buffer.from(out);
 }
 
-/** fields: [[fieldNo, value|Buffer|string], ...] */
+/** 字段号 + wire0 varint */
+function fieldVarint(no, value) {
+    return Buffer.concat([encodeVarint(no * 8), encodeVarint(value)]);
+}
+
+/** 字段号 + wire2 bytes/string */
+function fieldBytes(no, value) {
+    const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
+    return Buffer.concat([encodeVarint(no * 8 + 2), encodeVarint(bytes.length), bytes]);
+}
+
+/** 安全拼接多个 Buffer（不可用 +，会触发字符串化破坏二进制） */
+function cat(...parts) {
+    return Buffer.concat(parts.map((p) => (Buffer.isBuffer(p) ? p : Buffer.from(p))));
+}
+
+/** fields: [[fieldNo, value|Buffer|string], ...] —— number 走 wire0，其余 wire2 */
 function encodeMessage(fields) {
     return Buffer.concat(
-        fields.map(([no, value]) => {
-            if (typeof value === 'number' || typeof value === 'bigint') {
-                return Buffer.concat([encodeVarint(no * 8), encodeVarint(value)]);
-            }
-            const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
-            return Buffer.concat([encodeVarint(no * 8 + 2), encodeVarint(bytes.length), bytes]);
-        })
+        fields.map(([no, value]) =>
+            (typeof value === 'number' || typeof value === 'bigint')
+                ? fieldVarint(no, value)
+                : fieldBytes(no, value)
+        )
     );
 }
 
@@ -148,243 +135,467 @@ function decodeMessage(input) {
     return fields;
 }
 
-/** 默认取 wireType=2 的字符串字段 */
-const fieldBytes = (msg, no, wire = 2) => msg.find(([n, w]) => n === no && w === wire)?.[2];
-const fieldText = (msg, no) => fieldBytes(msg, no)?.toString('utf8') || '';
-const fieldNum = (msg, no, wire = 0) => Number(msg.find(([n, w]) => n === no && w === wire)?.[2] || 0);
-const allBytes = (msg, no) => msg.filter(([n, w]) => n === no && w === 2).map(([, , v]) => v);
+function unpackVarints(buf) {
+    const out = [];
+    const data = Buffer.from(buf || []);
+    let pos = 0;
+    while (pos < data.length) {
+        let value = 0n;
+        let shift = 0n;
+        for (; shift < 70n && pos < data.length; shift += 7n) {
+            const byte = data[pos++];
+            value |= BigInt(byte & 127) << shift;
+            if (!(byte & 128)) break;
+        }
+        out.push(value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value);
+    }
+    return out;
+}
+
+const asFields = (msg) => (Buffer.isBuffer(msg) || Array.isArray(msg) ? (Array.isArray(msg) ? msg : decodeMessage(msg)) : []);
+const fieldBytesOf = (msg, no, wire = 2) => asFields(msg).find(([n, w]) => n === no && w === wire)?.[2];
+const fieldText = (msg, no) => fieldBytesOf(msg, no)?.toString('utf8') || '';
+const fieldNum = (msg, no, wire = 0) => Number(asFields(msg).find(([n, w]) => n === no && w === wire)?.[2] || 0);
+const allBytes = (msg, no) => asFields(msg).filter(([n, w]) => n === no && w === 2).map(([, , v]) => v);
+const textList = (msg, no) => allBytes(msg, no).map((b) => b.toString('utf8'));
 
 const cleanName = (v) => String(v || '').replace(/[$#]/g, '_').trim();
 const toPage = (v) => Math.max(1, Number.parseInt(v, 10) || 1);
 const isHttp = (v) => /^https?:\/\//i.test(String(v || ''));
 const isMedia = (v) => /\.(?:m3u8|mp4|mkv|flv|mpd)(?:[?#]|$)/i.test(String(v || ''));
+const isPlayableUrl = (v) => isHttp(v) && /(?:m3u8|mp4|mkv|flv|ts|\/m\.php|\?data=)/i.test(String(v || ''));
 
-/* ------------------------------ 会话 ------------------------------ */
+function versionKey(version) {
+    try {
+        return String(version).split('.').map((x) => Number.parseInt(x, 10));
+    } catch (_) {
+        return [0];
+    }
+}
 
-class GuluSession {
-    constructor(endpoint = ENDPOINT) {
-        this.endpoint = endpoint;
-        this.session = null;
-        this.pending = null;
+function compareVersion(a, b) {
+    const x = versionKey(a);
+    const y = versionKey(b);
+    const len = Math.max(x.length, y.length);
+    for (let i = 0; i < len; i++) {
+        const d = (x[i] || 0) - (y[i] || 0);
+        if (d) return d;
+    }
+    return 0;
+}
+
+function cleanLineName(name) {
+    if (!name) return '';
+    let c = String(name).replace(/[【\[\(（].*?[】\]）)]/g, '');
+    c = c.replace(/\s*(?:HD|VIP|备用|推荐|极速|高清|标清|蓝光|超清|试看|抢先|预告|新版|旧版)\s*$/i, '');
+    return c.replace(/\s+/g, ' ').trim();
+}
+
+function lineRank(name) {
+    const c = cleanLineName(name).toLowerCase();
+    for (let i = 0; i < PLAY_ORDER.length; i++) {
+        const n = PLAY_ORDER[i].toLowerCase();
+        if (c === n || c.startsWith(n) || n.includes(c) || c.includes(n)) return i;
+    }
+    const up = cleanLineName(name).toUpperCase();
+    if (up.includes('4K')) return 1000;
+    if (up.includes('2K')) return 2000;
+    if (String(name).includes('☆')) return 3000;
+    return 4000;
+}
+
+function playHeader(url) {
+    const h = {'User-Agent': UA};
+    if (!(url && NO_REFERER_HOSTS.some((d) => url.includes(d)))) h['Referer'] = HOST + '/';
+    return h;
+}
+
+/* ------------------------------ 会话与协议客户端 ------------------------------ */
+
+class GuluProtocol {
+    constructor(timeout = 20000) {
+        this.timeout = timeout;
+        this.sessionId = '';
+        this.sessionKey = Buffer.alloc(0);
+        this.deviceId = crypto.randomBytes(8).toString('hex');
+        this.requestId = 0;
+        this.players = {};
+        this.parsers = {...FALLBACK_PARSERS};
+        this.appVersion = APP_VERSION;
+        this.versionQueue = [];
+        this.versionAdopted = false;
+        this.lock = Promise.resolve();
     }
 
-    /** 统一 POST 入口：上游固定带这两个头 */
     async post(body, extraHeaders = {}) {
-        try {
-            const res = await req.post(this.endpoint, body, {
-                headers: {
-                    'User-Agent': UA,
-                    'X-Player-Page-Protection': '1',
-                    ...extraHeaders,
-                },
-                responseType: 'arraybuffer',
-                timeout: 15000,
-            });
-            return Buffer.from(res.data);
-        } catch (err) {
-            throw new Error(`咕噜接口请求失败 (${err.response?.status || err.code || 'network'})`);
-        }
-    }
-
-    /** ECDH 握手，成功后缓存会话 3 小时 */
-    async ensureSession() {
-        if (this.session?.expires > Date.now()) return this.session;
-        if (this.pending) return this.pending;
-
-        const task = (async () => {
-            const ecdh = crypto.createECDH('prime256v1');
-            const pubKey = ecdh.generateKeys();
-            const handshakeKey = crypto.randomBytes(16).toString('hex');
-            const iv = crypto.randomBytes(16);
-
-            // 报文：字段1=客户端 ECDH 公钥，字段2=协议版本，字段3=能力集
-            const hello = encodeMessage([
-                [1, pubKey],
-                [2, '1.0.0'],
-                [3, encodeMessage([[1, 1], [2, 1], [3, 1]])],
-            ]);
-            const cipher = crypto.createCipheriv('aes-256-cbc', Buffer.from(handshakeKey), iv);
-            const encrypted = Buffer.concat([cipher.update(zlib.deflateSync(hello, {level: 5})), cipher.final()]);
-            const payload = Buffer.from(Buffer.concat([iv, encrypted]).toString('base64'));
-
-            const reply = await this.post(payload, {
-                'Content-Type': 'text/plain',
-                'X-Handshake-Key': handshakeKey,
-            });
-            const decoded = Buffer.from(reply.toString('utf8').trim(), 'base64');
-            if (decoded.length < 32) throw new Error('咕噜握手响应不完整');
-
-            const decipher = crypto.createDecipheriv('aes-256-cbc', Buffer.from(handshakeKey), decoded.subarray(0, 16));
-            const plain = zlib.inflateSync(
-                Buffer.concat([decipher.update(decoded.subarray(16)), decipher.final()])
-            );
-            const msg = decodeMessage(plain);
-            const sessionId = fieldText(msg, 1);
-            const serverPub = fieldBytes(msg, 2);
-            if (!sessionId || serverPub?.length !== 65) throw new Error('咕噜握手未返回有效会话');
-
-            // 两级 HMAC：先用 sessionId 杂凑 ECDH 共享密钥，再用结果派生请求密钥
-            const shared = ecdh.computeSecret(serverPub);
-            const seed = crypto.createHmac('sha256', sessionId).update(shared).digest();
-            const key = crypto.createHmac('sha256', seed).update(Buffer.from('v2-session\u0001')).digest();
-            const session = {
-                id: sessionId,
-                key,
-                device: crypto.randomBytes(16).toString('hex'),
-                expires: Date.now() + 3 * 36e5,
-            };
-
-            // 握手成功后服务端要求立即回一次探活请求：body 为空，握手信息放在字段 6
-            await this.request(session, 1, 0, DEVICE_INFO);
-            this.session = session;
-            return session;
-        })();
-
-        this.pending = task;
-        try {
-            return await task;
-        } finally {
-            if (this.pending === task) this.pending = null;
-        }
-    }
-
-    /** 加密请求 + 解密响应：字段2=命令号，字段3=子命令，字段6=业务 protobuf 体 */
-    async request(session, command, subcommand, body = Buffer.alloc(0)) {
-        const ts = Date.now();
-        const inner = encodeMessage([
-            [1, ts],
-            [2, command],
-            [3, subcommand],
-            [4, session.device],
-            [5, ''],
-            [6, body],
-            [7, ts],
-        ]);
-        const nonce = crypto.randomBytes(12);
-        const cipher = crypto.createCipheriv('aes-256-gcm', session.key, nonce);
-        const encrypted = Buffer.concat([cipher.update(zlib.deflateRawSync(inner)), cipher.final()]);
-        const sealed = Buffer.concat([nonce, encrypted, cipher.getAuthTag()]);
-        const outer = encodeMessage([[1, ts], [2, sealed]]);
-
-        const response = await this.post(outer, {
-            'Content-Type': 'application/x-protobuf',
-            'X-Session-Id': session.id,
+        const res = await req.post(ENDPOINT, body, {
+            headers: {
+                'User-Agent': UA,
+                'Content-Type': 'application/x-protobuf',
+                'Accept-Encoding': 'gzip',
+                'Host': '103.45.132.22:19987',
+                ...extraHeaders,
+            },
+            responseType: 'arraybuffer',
+            timeout: this.timeout,
         });
-        const payload = fieldBytes(decodeMessage(response), 2);
-        if (!payload || payload.length < 28) throw new Error('咕噜会话响应无效');
-
-        const decipher = crypto.createDecipheriv('aes-256-gcm', session.key, payload.subarray(0, 12));
-        decipher.setAuthTag(payload.subarray(-16));
-        const plain = zlib.inflateRawSync(
-            Buffer.concat([decipher.update(payload.subarray(12, -16)), decipher.final()])
-        );
-        const msg = decodeMessage(plain);
-        const code = fieldNum(msg, 2);
-        if (code !== 0 && code !== 200) throw new Error(`咕噜上游返回 ${code}`);
-        return fieldBytes(msg, 4) || Buffer.alloc(0);
+        let data = Buffer.from(res.data);
+        const enc = String(res.headers?.['content-encoding'] || '').toLowerCase();
+        if (enc.includes('gzip') || (data.length >= 2 && data[0] === 0x1f && data[1] === 0x8b)) {
+            try { data = zlib.gunzipSync(data); } catch (_) { /* 保持原样 */ }
+        }
+        return data;
     }
 
-    /** 会话过期就重建，最多重试一次 */
-    async call(command, subcommand, body = Buffer.alloc(0)) {
-        for (let attempt = 0; attempt < 2; attempt++) {
-            const session = await this.ensureSession();
+    async handshake() {
+        const ecdh = crypto.createECDH('prime256v1');
+        const publicKey = ecdh.generateKeys();
+        const capabilities = cat(fieldVarint(1, 1), fieldVarint(2, 0), fieldVarint(3, 1));
+        const hello = cat(fieldBytes(1, publicKey), fieldBytes(2, '1.0.0'), fieldBytes(3, capabilities));
+        const handshakeKey = crypto.randomBytes(16).toString('hex');
+        const iv = crypto.randomBytes(16);
+        const cipher = crypto.createCipheriv('aes-256-cbc', Buffer.from(handshakeKey, 'ascii'), iv);
+        const crypted = Buffer.concat([cipher.update(zlib.deflateSync(hello, {level: 4})), cipher.final()]);
+        const encrypted = Buffer.from(Buffer.concat([iv, crypted]).toString('base64'));
+
+        const content = await this.post(encrypted, {'x-handshake-key': handshakeKey});
+        const raw = Buffer.from(content.toString('utf8').trim(), 'base64');
+        if (raw.length < 32) throw new Error('咕噜握手响应不完整');
+        const decipher = crypto.createDecipheriv('aes-256-cbc', Buffer.from(handshakeKey, 'ascii'), raw.subarray(0, 16));
+        const plain = zlib.inflateSync(Buffer.concat([decipher.update(raw.subarray(16)), decipher.final()]));
+        const msg = decodeMessage(plain);
+        const sessionId = fieldText(msg, 1);
+        const serverPub = fieldBytesOf(msg, 2);
+        if (!sessionId || !serverPub) throw new Error('咕噜握手未返回有效会话');
+        const shared = ecdh.computeSecret(serverPub);
+        const prk = crypto.createHmac('sha256', sessionId).update(shared).digest();
+        this.sessionKey = crypto.createHmac('sha256', prk).update(Buffer.from('v2-session\u0001')).digest();
+        this.sessionId = sessionId;
+        this.requestId = 0;
+    }
+
+    rawDeflate(data) {
+        return zlib.deflateRawSync(data, {level: 9, strategy: zlib.constants.Z_RLE});
+    }
+
+    encrypt(data) {
+        const nonce = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv('aes-256-gcm', this.sessionKey, nonce);
+        const crypted = Buffer.concat([cipher.update(this.rawDeflate(data)), cipher.final()]);
+        return Buffer.concat([nonce, crypted, cipher.getAuthTag()]);
+    }
+
+    decrypt(data) {
+        if (data.length < 28) throw new Error('咕噜 GCM 载荷无效');
+        const nonce = data.subarray(0, 12);
+        const crypted = data.subarray(12, -16);
+        const tag = data.subarray(-16);
+        const decipher = crypto.createDecipheriv('aes-256-gcm', this.sessionKey, nonce);
+        decipher.setAuthTag(tag);
+        return zlib.inflateRawSync(Buffer.concat([decipher.update(crypted), decipher.final()]));
+    }
+
+    async requestOnce(method, payload = Buffer.alloc(0), scope = 3, extraHeaders = {}) {
+        if (!this.sessionId) await this.handshake();
+        this.requestId += 1;
+        const requestId = this.requestId;
+        const core = cat(
+            fieldVarint(1, requestId),
+            fieldVarint(2, scope),
+            fieldVarint(3, method),
+            fieldBytes(4, this.deviceId),
+            fieldBytes(5, ''),
+            fieldBytes(6, payload),
+            fieldVarint(7, Date.now()),
+        );
+        const body = cat(fieldVarint(1, requestId), fieldBytes(2, this.encrypt(core)));
+        const content = await this.post(body, {'x-session-id': this.sessionId, ...extraHeaders});
+        const encrypted = fieldBytesOf(decodeMessage(content), 2);
+        if (encrypted === undefined) {
+            const error = fieldText(decodeMessage(content), 3);
+            throw new Error(error || '咕噜服务端拒绝请求');
+        }
+        const plain = this.decrypt(encrypted);
+        const msg = decodeMessage(plain);
+        const status = fieldText(msg, 3);
+        if (status && status !== 'ok' && status !== 'success') throw new Error(status);
+        return plain;
+    }
+
+    async request(method, payload = Buffer.alloc(0), scope = 3, extraHeaders = {}) {
+        try {
+            return await this.requestOnce(method, payload, scope, extraHeaders);
+        } catch (err) {
+            const message = String(err?.message || '');
+            if (('版本已停用' in message || '未登记' in message || message.includes('版本已停用') || message.includes('未登记'))
+                && this.versionQueue.length) {
+                this.appVersion = this.versionQueue.shift();
+                this.versionAdopted = true;
+                this.sessionId = '';
+                this.sessionKey = Buffer.alloc(0);
+                await this.handshake();
+                await this.boot();
+                return this.requestOnce(method, payload, scope, extraHeaders);
+            }
+            throw err;
+        }
+    }
+
+    async boot() {
+        const nowUs = BigInt(Date.now()) * 1000n;
+        const app = cat(
+            fieldBytes(1, '咕噜咕噜'),
+            fieldBytes(2, this.appVersion),
+            fieldBytes(3, 'com.hehefankuai.app'),
+            fieldBytes(4, APP_SIGNATURE),
+            fieldBytes(5, BUILD_NUMBER),
+            fieldVarint(6, nowUs),
+            fieldVarint(7, nowUs),
+        );
+        const device = cat(
+            fieldBytes(1, this.deviceId),
+            fieldVarint(2, 1),
+            fieldBytes(3, '15'),
+            fieldBytes(4, 'Redmi K50 Ultra'),
+            fieldBytes(5, 'Redmi/diting/diting:15/AQ3A.240912.001/OS2.0.215.0.VOACNXM:user/release-keys'),
+            fieldBytes(6, 'Redmi'),
+            fieldBytes(7, 'qcom'),
+            fieldVarint(8, 0),
+            fieldBytes(9, 'unknown'),
+            fieldBytes(10, DEVICE_BUILD),
+            fieldVarint(11, 0),
+            fieldVarint(12, 35),
+        );
+        const payload = cat(
+            fieldBytes(1, 'v2'),
+            fieldBytes(2, 'android'),
+            fieldBytes(3, 'gulu'),
+            fieldBytes(4, app),
+            fieldBytes(5, device),
+        );
+        const response = await this.request(0, payload, 1);
+        const config = fieldBytesOf(decodeMessage(response), 4) || Buffer.alloc(0);
+        const players = {};
+        for (const item of allBytes(config, 4)) {
+            const g = decodeMessage(item);
+            const code = fieldText(g, 3);
+            if (!code) continue;
+            const parserIds = allBytes(g, 8).flatMap((packed) => unpackVarints(packed));
+            players[code] = {id: fieldNum(g, 1), name: fieldText(g, 4), parser_ids: parserIds};
+        }
+        const parsers = {...FALLBACK_PARSERS};
+        for (const item of allBytes(config, 7)) {
+            const g = decodeMessage(item);
+            const parserId = fieldNum(g, 1);
+            if (!parserId) continue;
+            parsers[parserId] = {
+                name: fieldText(g, 2),
+                url: fieldText(g, 3),
+                mode: fieldText(g, 4),
+                result_key: fieldText(g, 10) || 'url',
+                server: fieldNum(g, 20) !== 0,
+            };
+        }
+        this.players = players;
+        this.parsers = parsers;
+        this.adoptLatestVersion(config);
+    }
+
+    adoptLatestVersion(config) {
+        if (this.versionAdopted) return;
+        const candidates = [];
+        for (const [, wire, sub] of decodeMessage(config)) {
+            if (wire !== 2) continue;
             try {
-                return await this.request(session, command, subcommand, body);
-            } catch (err) {
-                if (this.session === session) this.session = null;
-                if (attempt) throw new Error(`咕噜请求失败：${err.message}`);
+                const g = decodeMessage(sub);
+                const ver = fieldText(g, 3);
+                const code = fieldNum(g, 4);
+                if (code && /^\d+\.\d+\.\d+$/.test(ver || '')) candidates.push(ver);
+            } catch (_) { /* 忽略非版本子消息 */ }
+        }
+        if (!candidates.length) return;
+        const queue = [...new Set(candidates)].sort((a, b) => compareVersion(b, a));
+        if (this.appVersion && !queue.includes(this.appVersion)) queue.push(this.appVersion);
+        const latest = queue[0];
+        this.versionQueue = queue.filter((v) => v !== latest);
+        if (compareVersion(latest, this.appVersion) > 0) {
+            this.appVersion = latest;
+            this.versionAdopted = true;
+            this.boot().catch(() => {});
+        }
+    }
+
+    async ensureBoot() {
+        if (!this.sessionId) await this.handshake();
+        if (!Object.keys(this.players).length) await this.boot();
+    }
+
+    async search(keyword, page = 1, limit = 21, categoryId = '', {genre = '', area = '', sort = 'vod_hits_month', year = '', lang = ''} = {}) {
+        let filters = cat(fieldBytes(18, String(sort || 'vod_hits_month')), fieldVarint(19, 1));
+        const category = String(categoryId || '').trim();
+        if (category) filters = cat(filters, fieldBytes(3, category), fieldBytes(4, category));
+        if (genre) filters = cat(filters, fieldBytes(8, genre));
+        if (area) filters = cat(filters, fieldBytes(6, area));
+        if (year) filters = cat(filters, fieldBytes(12, year));
+        if (lang) filters = cat(filters, fieldBytes(7, lang));
+        const payload = cat(fieldBytes(1, keyword), fieldVarint(2, page), fieldVarint(3, limit), fieldBytes(5, filters));
+        const response = await this.request(61, payload);
+        const data = fieldBytesOf(decodeMessage(response), 4) || Buffer.alloc(0);
+        const videos = allBytes(data, 1).map((raw) => {
+            const m = decodeMessage(raw);
+            return {
+                vod_id: String(fieldNum(m, 1)),
+                vod_name: fieldText(m, 3),
+                vod_pic: fieldText(m, 6),
+                vod_remarks: fieldText(m, 11),
+            };
+        }).filter((v) => v.vod_id && v.vod_id !== '0');
+        const pageInfo = decodeMessage(fieldBytesOf(data, 2) || Buffer.alloc(0));
+        return {
+            videos,
+            page: fieldNum(pageInfo, 1, 0) || page,
+            pagecount: fieldNum(pageInfo, 3, 0) || 1,
+            limit: fieldNum(pageInfo, 2, 0) || limit,
+            total: fieldNum(pageInfo, 4, 0) || videos.length,
+        };
+    }
+
+    async detail(vodId) {
+        const payload = cat(
+            fieldVarint(1, BigInt(vodId)),
+            fieldBytes(3, this.appVersion),
+            fieldBytes(4, '1'),
+            fieldVarint(5, 1),
+        );
+        const response = await this.request(62, payload, 3, {'x-player-page-protection': '1'});
+        const data = fieldBytesOf(decodeMessage(response), 4) || Buffer.alloc(0);
+        const name = fieldText(data, 5);
+        const guardText = [
+            fieldText(data, 5), fieldText(data, 13), fieldText(data, 21),
+            ...allBytes(data, 75).map((s) => fieldText(decodeMessage(s), 1)),
+        ].join(' ').toLowerCase();
+        if (VERSION_GUARD_MARKERS.some((m) => guardText.includes(m))) return null;
+        if (!name || name.startsWith('最新版本下载地址') || fieldNum(data, 1) === 0) return null;
+        const sources = [];
+        for (const raw of allBytes(data, 75)) {
+            const s = decodeMessage(raw);
+            const code = fieldText(s, 1);
+            if (!code || code.startsWith('__v99_')) continue;
+            const config = this.players[code] || {};
+            const episodes = [];
+            for (const epRaw of allBytes(s, 2)) {
+                const e = decodeMessage(epRaw);
+                const episodeId = fieldText(e, 3);
+                if (!episodeId) continue;
+                episodes.push({
+                    index: fieldNum(e, 1) || episodes.length + 1,
+                    id: episodeId,
+                    name: fieldText(e, 4) || `第${episodes.length + 1}集`,
+                });
+            }
+            if (episodes.length) {
+                sources.push({
+                    code,
+                    name: config.name || code,
+                    parser_id: (config.parser_ids || [0])[0],
+                    episodes,
+                });
             }
         }
-        return Buffer.alloc(0);
+        return {
+            id: String(fieldNum(data, 1) || vodId),
+            actor: textList(data, 17).join(','),
+            director: fieldText(data, 18),
+            name,
+            pic: fieldText(data, 13),
+            remarks: fieldText(data, 22),
+            content: fieldText(data, 21),
+            area: fieldText(data, 28),
+            year: fieldText(data, 30),
+            sources,
+        };
+    }
+
+    async play(parserId, playId) {
+        const payload = cat(fieldVarint(1, Number(parserId)), fieldBytes(2, playId));
+        const response = await this.request(69, payload);
+        const data = fieldBytesOf(decodeMessage(response), 4) || Buffer.alloc(0);
+        return fieldText(data, 2);
     }
 }
 
-const session = new GuluSession();
+const protocol = new GuluProtocol();
 
-/* ------------------------------ 数据映射 ------------------------------ */
+/* ------------------------------ 辅助映射 ------------------------------ */
 
-function mapVod(raw) {
-    const m = decodeMessage(raw);
-    const id = fieldNum(m, 1);
-    const name = fieldText(m, 3);
-    if (!id || !name) return null;
-    return {
-        vod_id: String(id),
-        vod_name: name,
-        vod_pic: fieldText(m, 6) || fieldText(m, 7),
-        vod_remarks: fieldText(m, 11) || fieldText(m, 9) || fieldText(m, 20),
-        vod_year: String(fieldNum(m, 2) || ''),
-        vod_area: fieldText(m, 16),
-        type_name: allBytes(m, 17)
-            .map((b) => b.toString())
-            .slice(0, 2)
-            .join('、'),
-    };
+function filtersFor(tid) {
+    if (String(tid) === '60') return [];
+    const row = (key, pairs) => ({
+        key, name: key,
+        value: [{n: '全部', v: ''}, ...pairs.map(([n, v]) => ({n, v}))],
+    });
+    return [
+        row('类型', FILTER_GENRES.map((g) => [g, g])),
+        row('地区', FILTER_AREAS.map((a) => [a, a])),
+        row('年份', FILTER_YEARS.map((y) => [y, y])),
+        row('语言', FILTER_LANGS.map((l) => [l, l])),
+        row('排序', FILTER_SORTS),
+    ];
 }
 
-function mapList(buffer) {
-    const msg = decodeMessage(buffer);
-    for (const field of [66, 1]) {
-        const list = allBytes(msg, field).map(mapVod).filter(Boolean);
-        if (list.length) return list;
+function extendValue(extend, key) {
+    if (!extend) return '';
+    let obj = extend;
+    if (typeof obj === 'string') {
+        try { obj = JSON.parse(obj); } catch (_) { return ''; }
     }
-    return [];
+    return obj && typeof obj === 'object' ? String(obj[key] || '').trim() : '';
 }
 
-function mapPage(page, list) {
+function isPromo(name, pic) {
+    const blob = `${name || ''} ${pic || ''}`;
+    return PROMO_MARKS.some((mk) => blob.includes(mk));
+}
+
+function toCards(videos) {
+    return videos.filter((v) => v.vod_id && !isPromo(v.vod_name, v.vod_pic)).map((v) => ({
+        vod_id: String(v.vod_id),
+        vod_name: v.vod_name || '',
+        vod_pic: v.vod_pic || '',
+        vod_remarks: v.vod_remarks || '',
+    }));
+}
+
+function mapPage(page, videos) {
     return {
         page,
-        pagecount: list.length >= 10 ? page + 1 : page,
-        limit: 20,
-        list,
+        pagecount: videos.length >= 10 ? page + 1 : page,
+        limit: 21,
+        list: toCards(videos),
     };
 }
 
-function mapDetail(buffer, id) {
-    const m = decodeMessage(buffer);
-    const lines = [];
-    // 2026-12-22：站点下发的多数线路点了 loading failed。实测只有：
-    //   - 咕噜4K（source=newxfyun，url 前缀 xfy-，走自有解析，稳定）
-    //   - http 直链（如腾讯视频）
-    // 能真正出播放地址；其余（zijianm3u8/tocyyds/pylg/vod_1080/zy1080_01/PAN1，
-    // 以及 qsvip-/NBY- 等外部解析 API 当前已失效）点了必失败。这里只下发可播线路。
-    const canPlay = (u) => isHttp(u) || u.startsWith('xfy-');
+function detailId(ids) {
+    const text = String(ids || '').trim();
+    if (/^\d+$/.test(text)) return text;
+    const m = text.match(/(?:^|[^0-9])(\d{1,12})(?:$|[^0-9])/);
+    return m ? m[1] : '';
+}
 
-    for (const group of allBytes(m, 75)) {
-        const g = decodeMessage(group);
-        const source = fieldText(g, 1);
-        const episodes = [];
-        for (const raw of allBytes(g, 2)) {
-            const e = decodeMessage(raw);
-            const url = fieldText(e, 3);
-            if (!url || !canPlay(url)) continue;
-            let title = fieldText(e, 4);
-            if (!title || /^\d+$/.test(title)) title = `第${title || fieldNum(e, 1) || episodes.length + 1}集`;
-            const token = Buffer.from(JSON.stringify({url, source})).toString('base64url');
-            episodes.push(`${cleanName(title)}$${token}`);
-        }
-        if (episodes.length) lines.push({name: cleanName(SOURCE_NAMES[source] || source || '线路'), episodes});
+async function doSearch(keyword, page = 1, categoryId = '', extra = {}) {
+    await protocol.ensureBoot();
+    try {
+        return await protocol.search(keyword, page, 21, categoryId, extra);
+    } catch (_) {
+        protocol.sessionId = '';
+        protocol.sessionKey = Buffer.alloc(0);
+        await protocol.ensureBoot();
+        return protocol.search(keyword, page, 21, categoryId, extra);
     }
-
-    const text = (no) => allBytes(m, no).map((b) => b.toString());
-    return {
-        vod_id: String(id),
-        vod_name: fieldText(m, 5),
-        vod_pic: fieldText(m, 13),
-        vod_content: (fieldText(m, 21) || fieldText(m, 6)).replace(/<[^>]+>/g, ''),
-        vod_remarks: fieldText(m, 22),
-        vod_year: fieldText(m, 30),
-        vod_actor: text(17).join('、'),
-        vod_director: text(18).join('、'),
-        type_name: text(11).slice(0, 3).join('、'),
-        vod_play_from: lines.map((l) => l.name).join('$$$'),
-        vod_play_url: lines.map((l) => l.episodes.join('#')).join('$$$'),
-    };
 }
 
 /* ------------------------------ HLS 代理 ------------------------------ */
 
-/** 从 fastify 请求对象还原服务根地址，供 /proxy 地址用 */
 function baseUrl(request) {
     const host =
         String(request.headers?.['x-forwarded-host'] || '').split(',')[0].trim() ||
@@ -397,7 +608,7 @@ function baseUrl(request) {
     if (host) return `${proto}://${host}${prefix}`;
     const address = request.server?.address?.();
     if (address && typeof address === 'object') return `http://127.0.0.1:${address.port}${prefix}`;
-    return `http://127.0.0.1:3000${prefix}`;
+    return 'http://127.0.0.1:3000${prefix}';
 }
 
 function proxyUrl(base, sessionId, target, kind) {
@@ -405,7 +616,6 @@ function proxyUrl(base, sessionId, target, kind) {
     return `${base}/proxy/${sessionId}/${kind}/${end}?url=${Buffer.from(target).toString('base64url')}`;
 }
 
-/** 重写 m3u8：把 URI 全部改成本地代理，避免上游鉴权头丢失 */
 function rewriteHls(text, base, sessionId, mapUri) {
     if (!String(text).trimStart().startsWith('#EXTM3U')) throw new Error('咕噜未返回 HLS 播放列表');
     let nextVariant = false;
@@ -415,7 +625,6 @@ function rewriteHls(text, base, sessionId, mapUri) {
         if (!isHttp(absolute)) throw new Error('咕噜媒体协议不支持');
         return mapUri(absolute, kind);
     };
-
     return String(text)
         .split(/\r?\n/)
         .map((line) => {
@@ -454,7 +663,6 @@ function sniffMediaType(chunk, kind) {
     return 'application/octet-stream';
 }
 
-/** fastify GET /proxy/:session/:kind/:end */
 async function handleProxy(request, reply, store) {
     const {session: sessionId, kind} = request.params;
     const entry = store.get(sessionId);
@@ -468,7 +676,7 @@ async function handleProxy(request, reply, store) {
     }
     try {
         await assertSafeUrl(target, {allowPrivate: false, allowLoopback: false});
-    } catch (e) {
+    } catch (_) {
         return reply.code(400).send('媒体地址不被允许');
     }
 
@@ -542,98 +750,172 @@ async function handleProxy(request, reply, store) {
 function registerRoutes(app) {
     const streams = new Map();
 
+    async function list(categoryId, page, extra = {}) {
+        const result = await doSearch('', page, categoryId, extra);
+        return {...mapPage(page, result.videos), pagecount: result.pagecount, limit: result.limit, total: result.total};
+    }
+
     app.post('/init', async () => {
-        await session.ensureSession();
+        await protocol.ensureBoot();
         return {};
     });
 
-    async function list(request) {
-        const body = request.body || {};
-        const page = toPage(body.page);
-        const typeId = Number(body.id || 9);
-        const raw = await session.call(3, 66, encodeMessage([[1, typeId], [2, page]]));
-        return mapPage(page, mapList(raw));
-    }
-
     app.post('/home', async () => ({
         class: CLASS_LIST,
-        filters: {},
-        list: (await list({body: {id: 9}})).list,
+        filters: Object.fromEntries(CLASS_LIST.map((c) => [c.type_id, filtersFor(c.type_id)])),
+        list: (await doSearch('', 1, '')).videos.filter((v) => v.vod_id && !isPromo(v.vod_name, v.vod_pic)).slice(0, 20)
+            .map((v) => ({vod_id: String(v.vod_id), vod_name: v.vod_name || '', vod_pic: v.vod_pic || '', vod_remarks: v.vod_remarks || ''})),
     }));
 
-    app.post('/category', list);
+    app.post('/category', async (request) => {
+        const body = request.body || {};
+        const pg = toPage(body.page);
+        const tid = String(body.id || '').trim();
+        return list(tid, pg, {
+            genre: extendValue(body.extend, '类型'),
+            area: extendValue(body.extend, '地区'),
+            year: extendValue(body.extend, '年份'),
+            lang: extendValue(body.extend, '语言'),
+            sort: extendValue(body.extend, '排序') || 'vod_hits_month',
+        });
+    });
 
     app.post('/search', async (request) => {
         const body = request.body || {};
-        const page = toPage(body.page);
+        const pg = toPage(body.page);
         const keyword = String(body.wd || '').trim();
-        if (!keyword) return mapPage(page, []);
-        const raw = await session.call(
-            3,
-            61,
-            encodeMessage([[1, keyword], [2, page], [5, encodeMessage([[1, 1], [2, 0], [3, 'vod_hits_week']])]])
-        );
-        return mapPage(page, mapList(raw));
+        if (!keyword) return mapPage(pg, []);
+        const result = await doSearch(keyword, pg, '');
+        return {...mapPage(pg, result.videos), pagecount: result.pagecount, limit: result.limit, total: result.total};
     });
 
     app.post('/detail', async (request) => {
-        const id = String(request.body?.id || '');
+        const id = detailId(request.body?.id);
         if (!/^\d+$/.test(id)) return {list: []};
-        const raw = await session.call(
-            3,
-            62,
-            encodeMessage([[1, BigInt(id)], [4, 'APP_PLATFORM_ANDROID_TV'], [5, 0]])
-        );
-        return {list: raw.length ? [mapDetail(raw, id)] : []};
+        await protocol.ensureBoot();
+        let detail;
+        try {
+            detail = await protocol.detail(id);
+        } catch (_) {
+            protocol.sessionId = '';
+            protocol.sessionKey = Buffer.alloc(0);
+            await protocol.ensureBoot();
+            detail = await protocol.detail(id);
+        }
+        if (!detail) return {list: []};
+        const playFrom = [];
+        const playBlocks = [];
+        for (const source of detail.sources) {
+            const episodes = source.episodes.map((ep) => {
+                const encoded = `${ep.id}@${source.parser_id}@${detail.name}@${ep.index}`;
+                return `${cleanName(ep.name || `第${ep.index}集`)}$${encoded}`;
+            });
+            if (episodes.length) {
+                playFrom.push(cleanLineName(source.name));
+                playBlocks.push(episodes.join('#'));
+            }
+        }
+        const paired = playFrom.map((name, i) => ({name, block: playBlocks[i]}))
+            .sort((a, b) => lineRank(a.name) - lineRank(b.name));
+        return {
+            list: [{
+                vod_id: detail.id,
+                vod_name: detail.name,
+                vod_pic: detail.pic,
+                vod_year: detail.year,
+                vod_area: detail.area,
+                vod_actor: detail.actor,
+                vod_director: detail.director,
+                vod_content: detail.content,
+                vod_remarks: detail.remarks,
+                vod_play_from: paired.map((p) => p.name).join('$$$'),
+                vod_play_url: paired.map((p) => p.block).join('$$$'),
+            }],
+        };
     });
 
     app.post('/play', async (request) => {
-        const id = String(request.body?.id || '');
-        let target = id;
-        if (!isHttp(target)) {
-            try {
-                target = JSON.parse(Buffer.from(id, 'base64url').toString()).url || id;
-            } catch (_) {
-                /* 保持原值，下面按解析前缀处理 */
+        let id = request.body?.id;
+        if (Array.isArray(id)) id = id[0];
+        id = String(id || '').trim();
+        let rawId = id;
+        let parserId = 0;
+        try {
+            const parts = id.split('@');
+            rawId = parts[0];
+            parserId = Number.parseInt(parts[1] || '0', 10) || 0;
+        } catch (_) { /* 保持原值 */ }
+
+        let url = isPlayableUrl(rawId) ? rawId : '';
+        if (!url && parserId) {
+            await protocol.ensureBoot();
+            const parser = protocol.parsers[parserId] || {};
+            if (parser.url && !parser.server) {
+                try {
+                    const target = parser.url.includes('{url}')
+                        ? parser.url.replace('{url}', encodeURIComponent(rawId))
+                        : parser.url + encodeURIComponent(rawId);
+                    const res = await req.get(target, {
+                        headers: {'User-Agent': UA},
+                        timeout: 15000,
+                    });
+                    const data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+                    const extracted = extractPlayUrl(data, parser.result_key || 'url');
+                    if (extracted) url = extracted;
+                } catch (_) { /* 继续走协议内解析 */ }
+            }
+            if (!url) {
+                try {
+                    url = await protocol.play(parserId, rawId);
+                } catch (_) {
+                    protocol.sessionId = '';
+                    protocol.sessionKey = Buffer.alloc(0);
+                    try {
+                        await protocol.ensureBoot();
+                        url = await protocol.play(parserId, rawId);
+                    } catch (_2) { url = ''; }
+                }
             }
         }
-
-        let url = target;
-        const header = {'User-Agent': 'Mozilla/5.0'};
-        if (!isHttp(target)) {
-            const parseApi = PARSE_APIS.find(([prefix]) => target.startsWith(prefix))?.[1];
-            if (!parseApi) {
-                return {parse: 0, url: '', msg: '当前线路暂无可用解析，请选择咕噜4K或其他线路'};
-            }
-            try {
-                const res = await req.get(parseApi + encodeURIComponent(target), {
-                    headers: {'User-Agent': 'okhttp/4.1.0', Referer: 'https://glgl.tv/'},
-                    timeout: 15000,
-                });
-                const data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-                if (!isHttp(data?.url)) throw new Error('无播放地址');
-                url = data.url;
-                Object.assign(header, data.header || data.headers || {});
-            } catch (_) {
-                return {parse: 0, url: '', msg: '当前线路解析失败，请选择其他线路'};
-            }
+        const header = playHeader(url || rawId);
+        if (!isHttp(url)) {
+            return {parse: 0, url: '', header: JSON.stringify(header), msg: '当前线路暂无可用播放地址，请切换其他线路'};
         }
-
-        // 非 m3u8 直链
         if (!/\.m3u8(?:[?#]|$)/i.test(url)) {
-            return {parse: isMedia(url) || url !== target ? 0 : 1, url, header};
+            return {parse: 0, url, header: JSON.stringify(header)};
         }
-
-        // m3u8 建代理会话
         for (const [key, entry] of streams) if (entry.expires < Date.now()) streams.delete(key);
         if (streams.size >= 64) streams.delete(streams.keys().next().value);
         const sessionId = crypto.randomBytes(12).toString('hex');
-        streams.set(sessionId, {base: baseUrl(request), header, expires: Date.now() + 6 * 36e5});
-        return {parse: 0, url: proxyUrl(baseUrl(request), sessionId, url, 'hls')};
+        const base = baseUrl(request);
+        streams.set(sessionId, {base, header, expires: Date.now() + 6 * 36e5});
+        return {parse: 0, url: proxyUrl(base, sessionId, url, 'hls'), header: JSON.stringify(header)};
     });
 
-    // 代理路由挂在站源自己的 api 上，由 router 的动态注册带出去
     app.get('/proxy/:session/:kind/:end', (request, reply) => handleProxy(request, reply, streams));
+}
+
+function extractPlayUrl(value, preferredKey = 'url') {
+    if (typeof value === 'string') return isPlayableUrl(value) ? value : '';
+    if (value && typeof value === 'object') {
+        for (const key of [preferredKey, 'url', 'play_url', 'playUrl', 'm3u8', 'data']) {
+            if (key in value) {
+                const found = extractPlayUrl(value[key], preferredKey);
+                if (found) return found;
+            }
+        }
+        for (const item of Object.values(value)) {
+            const found = extractPlayUrl(item, preferredKey);
+            if (found) return found;
+        }
+    }
+    if (Array.isArray(value)) {
+        for (const item of value) {
+            const found = extractPlayUrl(item, preferredKey);
+            if (found) return found;
+        }
+    }
+    return '';
 }
 
 export default {
