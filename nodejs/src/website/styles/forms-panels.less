@@ -1,0 +1,475 @@
+/* ========== schema 驱动配置表单（Emby / T4 / CMS / TG）========== */
+.cfg-wrap { display: flex; flex-direction: column; gap: 12px; }
+.cfg-list { display: flex; flex-direction: column; gap: 8px; }
+.cfg-empty {
+  font-size: 13px;
+  color: var(--theme-muted);
+  padding: 14px;
+  text-align: center;
+  border: 1px dashed var(--theme-border);
+  border-radius: 12px;
+}
+.cfg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--glass-tile-bg);
+  border: 1px solid var(--theme-border);
+}
+.cfg-main { flex: 1; min-width: 0; }
+.cfg-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--theme-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cfg-sub {
+  font-size: 11px;
+  color: var(--theme-muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cfg-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--theme-border);
+  background: var(--glass-tile-bg);
+  color: var(--theme-accent);
+  font-size: 12px;
+  border-radius: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: background-color .2s, color .2s, border-color .2s, box-shadow .2s, transform .2s;
+  &:hover { background: var(--theme-accent-soft); }
+  &.danger { color: var(--ui-danger); }
+}
+.cfg-cell {
+  flex: 1;
+  min-width: 0;
+  border-radius: 8px;
+}
+.cfg-add {
+  width: 100%;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--theme-muted);
+}
+.cfg-form .cfg-form-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--theme-text);
+  margin-bottom: 8px;
+}
+.cfg-form-grid {
+  display: grid;
+  /* minmax(0,…) 必须有：否则一段超长错误串（WebDAV 返回的 XML）会把右栏撑宽、左栏挤扁 */
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 1fr);
+  gap: 0 12px;
+  .ant-form-item { margin-bottom: 12px; }
+}
+.cfg-wrap .domain-footer,
+.domain-form .domain-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+.cfg-wrap .domain-footer-main,
+.domain-form .domain-footer-main { display: flex; gap: 10px; }
+
+/* 站源配置弹窗：内容过高时限高滚动，避免底部「保存」按钮被顶出屏幕 */
+.site-cfg-modal .ant-modal-body {
+  max-height: min(70vh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+/* 站源体检弹窗：10 个源的线路表 + detail 告警，限高滚动避免手机上撑爆 */
+.health-modal .ant-modal-body {
+  max-height: min(70vh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.health-modal .health-meta { color: var(--theme-text-dim, #8b93a1); font-size: 12px; }
+.health-modal .health-tip { margin-bottom: 12px; }
+.health-modal .health-table td { font-size: 12px; }
+.health-modal .health-muted { color: var(--theme-text-dim, #9aa2ad); }
+.health-modal .health-shape {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--theme-panel-strong, rgba(127, 127, 127, .08));
+  font-size: 12px;
+  line-height: 1.7;
+  word-break: break-all;
+}
+.health-modal .health-shape b { display: block; margin-bottom: 4px; }
+
+/* WebDAV 同步面板 */
+.wd-status {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--theme-border); background: var(--theme-panel-bg);
+  font-size: 12px; color: var(--theme-muted); line-height: 1.7;
+  min-width: 0;
+  overflow-wrap: anywhere;   /* 远端返回的 XML / 超长错误串要能断行 */
+  word-break: break-word;
+  b { color: var(--theme-text); font-weight: 600; }
+  .wd-tip { margin-top: 4px; font-size: 11px; opacity: .85; }
+  /* 错误标签允许换行，别把整块撑爆 */
+  .ant-tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+}
+
+@media (max-width: 860px) {
+  .cfg-form-grid { grid-template-columns: 1fr; }
+}
+
+.cfg-form textarea.ant-input {
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+/* 登录面板（神秘源同款）：顶部状态徽章 + 验证按钮 */
+.login-form {
+  .login-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .login-state {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 26px;
+    flex-wrap: wrap;
+    .ant-tag { margin: 0; border-radius: 6px; font-size: 11px; }
+  }
+  .login-state-tip { font-size: 12px; color: var(--theme-muted); }
+  .login-actions { display: flex; align-items: center; gap: 8px; }
+  .login-verify {
+    height: 30px;
+    padding: 0 20px;
+    border-radius: 15px;
+    border-color: var(--ui-ok);
+    background: var(--ui-ok);
+    color: #fff;
+    font-weight: 500;
+    &:hover, &:focus { border-color: #15803d; background: #15803d; color: #fff; }
+  }
+  .login-msg { margin: -2px 0 12px; font-size: 12px; color: var(--ui-danger); }
+}
+
+/* ============ TG 系面板（TG搜 频道表 / TG视频 登录）============ */
+.tg-channels {
+  .tg-channel-item { align-items: flex-start; }
+  .tg-ch-name { width: 150px; flex-shrink: 0; margin-bottom: 0; }
+  .tg-ch-user { flex: 1; margin-bottom: 0; }
+  .tg-ch-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    .domain-add { flex: 1; }
+  }
+}
+.tg-channel-label > .ant-form-item-label { padding-bottom: 4px; }
+.tg-login {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+.tg-qr {
+  width: 220px;
+  height: 220px;
+  align-self: center;
+  border-radius: 10px;
+  border: 1px solid var(--theme-border);
+  background: #fff;
+}
+.tg-qr-tip { font-size: 12px; color: var(--theme-muted); line-height: 1.6; }
+.tg-phone { width: 100%; }
+
+/* ============ 站源列表下方 · 网盘资源站（type 41 第三方站）============ */
+.site-extra {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px dashed var(--theme-border);
+}
+.site-extra-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 2px 12px;
+  h2 { margin: 0; font-size: 15px; font-weight: 700; color: var(--theme-text); }
+  span { font-size: 11px; color: var(--theme-muted); }
+}
+.site-extra .site-row {
+  padding-left: 32px;
+}
+
+/* ============ 站源列表美化：搜索 / 折叠 / 测速 / 自动保存 ============ */
+
+/* 搜索框：占据分类标签右侧的剩余空间，输入区透明只留描边 */
+.site-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 200px;
+  min-width: 160px;
+  max-width: 300px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--app-radius-input);
+  background: var(--theme-input-bg);
+  transition: border-color .15s, box-shadow .15s;
+  &:focus-within {
+    border-color: rgba(var(--app-primary-rgb), 0.55);
+    box-shadow: 0 0 0 3px rgba(var(--app-primary-rgb), 0.12);
+  }
+  .ss-icon { font-size: 13px; color: var(--theme-muted); flex-shrink: 0; }
+  .ss-input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--theme-text);
+    font-size: 13px;
+    line-height: 1.5;
+    &::placeholder { color: var(--theme-muted); opacity: .8; }
+  }
+  .ss-clear {
+    flex-shrink: 0;
+    width: 16px; height: 16px;
+    padding: 0; border: 0; border-radius: 50%;
+    background: var(--theme-panel-strong);
+    color: var(--theme-muted);
+    font-size: 12px; line-height: 16px;
+    cursor: pointer;
+    &:hover { background: rgba(var(--app-primary-rgb), 0.18); color: var(--theme-accent); }
+  }
+  .ss-count {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--theme-muted);
+    font-variant-numeric: tabular-nums;
+    padding-left: 6px;
+    border-left: 1px solid var(--theme-border);
+  }
+}
+
+/* 分组标题：折叠条 + 右侧批量启停（标题不再是按钮，里面才放按钮） */
+.site-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0 2px 6px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  transition: background .15s;
+  &:hover { background: var(--theme-panel-strong); }
+
+  /* 折叠按钮占满左侧整条，点空白也能收放 */
+  .sgh-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    &:focus-visible {
+      outline: 2px solid var(--app-primary);
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
+  }
+  .sgh-arrow {
+    font-size: 10px;
+    color: var(--theme-muted);
+    transition: transform .2s var(--app-ease-smooth);
+  }
+  .sgh-toggle.open .sgh-arrow { transform: rotate(90deg); }
+  .sgh-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--theme-text);
+    letter-spacing: .3px;
+  }
+  .site-group-count {
+    font-size: 11px;
+    color: var(--theme-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 批量启停：平时压暗，悬停分组才明显，避免 65 个源旁边挂一串按钮 */
+  .sgh-batch {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    opacity: .5;
+    transition: opacity .15s;
+  }
+  &:hover .sgh-batch,
+  &:focus-within .sgh-batch { opacity: 1; }
+  .sgh-btn {
+    padding: 1px 7px;
+    border: 1px solid var(--theme-border);
+    border-radius: 999px;
+    background: var(--theme-input-bg);
+    color: var(--theme-muted);
+    font-size: 11px;
+    line-height: 1.7;
+    cursor: pointer;
+    &:hover {
+      color: var(--theme-accent);
+      border-color: rgba(var(--app-primary-rgb), .5);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--app-primary);
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* 左侧 3px 状态竖条：已配置=绿 / 待配置=橙 / 已停用=红。不用整行染色 */
+.site-row {
+  &::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 3px;
+    height: 0;
+    border-radius: 0 3px 3px 0;
+    background: transparent;
+    transform: translateY(-50%);
+    transition: height .2s var(--app-ease-smooth), background .2s;
+  }
+  &.st-ok::before { height: 58%; background: var(--ui-ok); }
+  &.st-unset::before { height: 58%; background: var(--ui-warn); }
+  &.st-off::before { height: 58%; background: var(--ui-danger); }
+  /* 健康分低：已配置但慢/挂的源，竖条换成橙/红。已停用、待配置保留原色，避免语义打架 */
+  &.hb-slow:not(.st-off):not(.st-unset)::before { background: var(--ui-warn); }
+  &.hb-down:not(.st-off):not(.st-unset)::before { background: var(--ui-danger); }
+  &.st-off .site-name { opacity: .5; }
+}
+
+/* 单源测速按钮与结果 */
+.site-test {
+  flex-shrink: 0;
+  width: 26px; height: 26px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theme-muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: color .15s, background .15s, border-color .15s;
+  &:hover:not(:disabled) {
+    color: var(--theme-accent);
+    background: var(--theme-accent-soft);
+    border-color: rgba(var(--app-primary-rgb), 0.22);
+  }
+  &:disabled { cursor: wait; opacity: .6; }
+  &.busy { animation: site-test-pulse 1s ease-in-out infinite; }
+}
+@keyframes site-test-pulse {
+  0%, 100% { opacity: .45; }
+  50% { opacity: 1; }
+}
+.site-test-res {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 160px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  &.ok { color: #15803d; background: rgba(22, 163, 74, 0.1); }
+  &.bad { color: #b91c1c; background: rgba(220, 38, 38, 0.1); }
+  /* 超时单独一档：冷启动探测慢，不代表源坏了，用橙色区别于真失败的红 */
+  &.slow { color: #b45309; background: rgba(180, 83, 9, 0.1); }
+}
+.site-health {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  /* 行内徽标只放「分数 + 状态点 + 耗时」，宽度砍到约 60px，
+     免得挤得站源名折行（“已配置”标签飘到名字上方）。完整信息在 title。 */
+  max-width: 84px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  .site-health-score { font-weight: 700; }
+  .site-health-dot {
+    width: 5px; height: 5px; border-radius: 50%;
+    background: currentColor; opacity: .65; flex-shrink: 0;
+  }
+  &.ok { color: #475569; background: rgba(71, 85, 105, 0.08); }
+  &.bad { color: #b45309; background: rgba(180, 83, 9, 0.09); }
+  /* 按健康等级着色：healthy/fair 收敛成低饱和灰绿，slow 橙，down 红，unknown 灰 */
+  &.lv-healthy, &.lv-fair { color: var(--ui-ok); background: rgba(26, 125, 108, 0.08); }
+  &.lv-slow { color: var(--ui-warn); background: rgba(180, 83, 9, 0.1); }
+  &.lv-down { color: var(--ui-danger); background: rgba(185, 28, 28, 0.1); }
+  &.lv-unknown { color: #475569; background: rgba(71, 85, 105, 0.08); }
+}
+
+/* 自动保存提示：浮在列表顶部，2 秒淡出 */
+.autosave-toast {
+  position: fixed;
+  left: 50%;
+  top: 18px;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgba(22, 163, 74, 0.96);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(22, 163, 74, 0.3);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -12px);
+  transition: opacity .22s var(--app-ease-smooth), transform .22s var(--app-ease-smooth);
+  &.show { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* 数字统一等宽，参数、计数、耗时对齐后整页更整齐 */
+.site-manager,
+.pan-manager {
+  font-variant-numeric: tabular-nums;
+}
+

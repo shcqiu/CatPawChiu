@@ -1,0 +1,417 @@
+@import "../ui-tokens.less";
+
+/* ============================================================
+   CatPaw 配置中心 · 设计系统
+   致敬神秘源的 iOS 26 Liquid Glass 风格（浅色紫蓝 / 深色 / 极光）
+   ============================================================ */
+
+:root {
+  --app-ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --app-radius-card: 8px;
+  --app-radius-card-sm: 6px;
+  --app-radius-btn: 6px;
+  --app-radius-input: 6px;
+  --app-radius-shell: 8px;
+  --app-shadow-sm: none;
+  --app-shadow-md: none;
+  --app-shadow-lg: none;
+  --app-shadow-elevated: none;
+}
+
+/* 浅色（默认）：暖灰 · 琥珀 */
+body {
+  /* 单一来源：--app-primary 是 --ui-primary 的别名，改色只动 ui-tokens.less */
+  --app-primary: var(--ui-primary);
+  --app-primary-rgb: 154, 93, 16;
+  --app-primary-hover: #85500d;
+  --app-primary-soft: rgba(154, 93, 16, 0.08);
+  --theme-page-bg: #efede8;
+  --theme-container-bg: #f7f6f2;
+  --theme-content-bg: transparent;
+  --theme-panel-bg: rgba(154, 93, 16, 0.05);
+  --theme-panel-strong: rgba(154, 93, 16, 0.09);
+  --theme-header: #f7f6f2;
+  --theme-header-accent: var(--ui-primary);
+  --theme-accent: var(--ui-primary);
+  --theme-accent-hover: #85500d;
+  --theme-accent-soft: rgba(154, 93, 16, 0.08);
+  --theme-text: #2c3331;
+  --theme-muted: var(--ui-text-2);
+  --theme-border: #cfcdc6;
+  --theme-input-bg: #f7f6f2;
+  --theme-code-bg: #e4e1da;
+  --theme-code-text: #2c3331;
+  --theme-link: var(--ui-primary);
+  --glass-bg: #f7f6f2;
+  --glass-bd: #cfcdc6;
+  --glass-inset: transparent;
+  --glass-shadow: transparent;
+  --glass-tile-bg: #f7f6f2;
+  --glass-tile-bd: #dedcd5;
+  --glass-hover: rgba(154, 93, 16, 0.07);
+  --glass-panel-bg: #f7f6f2;
+  --glass-panel-bd: #cfcdc6;
+  --glass-panel-shadow: transparent;
+  color-scheme: light;
+}
+
+/* 米纸 · 朱红 */
+body[data-color-scheme="paper"] {
+  /* 单一来源：--app-primary 是 --ui-primary 的别名，改色只动 ui-tokens.less */
+  --app-primary: var(--ui-primary);
+  --app-primary-rgb: 178, 58, 43;
+  --app-primary-hover: #933024;
+  --app-primary-soft: rgba(178, 58, 43, 0.08);
+  --theme-page-bg: #f4f1e9;
+  --theme-container-bg: #fbf8f2;
+  --theme-content-bg: transparent;
+  --theme-panel-bg: rgba(178, 58, 43, 0.05);
+  --theme-panel-strong: rgba(178, 58, 43, 0.09);
+  --theme-header: #fbf8f2;
+  --theme-header-accent: var(--ui-primary);
+  --theme-accent: var(--ui-primary);
+  --theme-accent-hover: #933024;
+  --theme-accent-soft: rgba(178, 58, 43, 0.08);
+  --theme-text: #22201c;
+  --theme-muted: var(--ui-text-2);
+  --theme-border: #ded8ca;
+  --theme-input-bg: #fbf8f2;
+  --theme-code-bg: #e9e3d6;
+  --theme-code-text: #22201c;
+  --theme-link: var(--ui-primary);
+  --glass-bg: #fbf8f2;
+  --glass-bd: #ded8ca;
+  --glass-inset: transparent;
+  --glass-shadow: transparent;
+  --glass-tile-bg: #fbf8f2;
+  --glass-tile-bd: #e6dfd0;
+  --glass-hover: rgba(178, 58, 43, 0.07);
+  --glass-panel-bg: #fbf8f2;
+  --glass-panel-bd: #ded8ca;
+  --glass-panel-shadow: transparent;
+  color-scheme: light;
+}
+
+/* 奶油 · 陶土 */
+body[data-color-scheme="cream"] {
+  /* 单一来源：--app-primary 是 --ui-primary 的别名，改色只动 ui-tokens.less */
+  --app-primary: var(--ui-primary);
+  --app-primary-rgb: 180, 85, 63;
+  --app-primary-hover: #974332;
+  --app-primary-soft: rgba(180, 85, 63, 0.08);
+  --theme-page-bg: #fbf6ef;
+  --theme-container-bg: #fffaf4;
+  --theme-content-bg: transparent;
+  --theme-panel-bg: rgba(180, 85, 63, 0.05);
+  --theme-panel-strong: rgba(180, 85, 63, 0.09);
+  --theme-header: #fffaf4;
+  --theme-header-accent: var(--ui-primary);
+  --theme-accent: var(--ui-primary);
+  --theme-accent-hover: #974332;
+  --theme-accent-soft: rgba(180, 85, 63, 0.08);
+  --theme-text: #3b3029;
+  --theme-muted: var(--ui-text-2);
+  --theme-border: #eee3d7;
+  --theme-input-bg: #fffaf4;
+  --theme-code-bg: #f2e7db;
+  --theme-code-text: #3b3029;
+  --theme-link: var(--ui-primary);
+  --glass-bg: #fffaf4;
+  --glass-bd: #eee3d7;
+  --glass-inset: transparent;
+  --glass-shadow: transparent;
+  --glass-tile-bg: #fffaf4;
+  --glass-tile-bd: #f0e5d8;
+  --glass-hover: rgba(180, 85, 63, 0.07);
+  --glass-panel-bg: #fffaf4;
+  --glass-panel-bd: #eee3d7;
+  --glass-panel-shadow: transparent;
+  color-scheme: light;
+}
+
+/* 雪白 · 电蓝 */
+body[data-color-scheme="white"] {
+  /* 单一来源：--app-primary 是 --ui-primary 的别名，改色只动 ui-tokens.less */
+  --app-primary: var(--ui-primary);
+  --app-primary-rgb: 23, 72, 255;
+  --app-primary-hover: #0f38cc;
+  --app-primary-soft: rgba(23, 72, 255, 0.08);
+  --theme-page-bg: #ffffff;
+  --theme-container-bg: #f7f8fa;
+  --theme-content-bg: transparent;
+  --theme-panel-bg: rgba(23, 72, 255, 0.05);
+  --theme-panel-strong: rgba(23, 72, 255, 0.09);
+  --theme-header: #f7f8fa;
+  --theme-header-accent: var(--ui-primary);
+  --theme-accent: var(--ui-primary);
+  --theme-accent-hover: #0f38cc;
+  --theme-accent-soft: rgba(23, 72, 255, 0.08);
+  --theme-text: #111111;
+  --theme-muted: var(--ui-text-2);
+  --theme-border: #e3e3e3;
+  --theme-input-bg: #f7f8fa;
+  --theme-code-bg: #f0f0f0;
+  --theme-code-text: #111111;
+  --theme-link: var(--ui-primary);
+  --glass-bg: #f7f8fa;
+  --glass-bd: #e3e3e3;
+  --glass-inset: transparent;
+  --glass-shadow: transparent;
+  --glass-tile-bg: #f7f8fa;
+  --glass-tile-bd: #e8e8e8;
+  --glass-hover: rgba(23, 72, 255, 0.07);
+  --glass-panel-bg: #f7f8fa;
+  --glass-panel-bd: #e3e3e3;
+  --glass-panel-shadow: transparent;
+  color-scheme: light;
+}
+
+/* 深色 */
+body[data-color-scheme="dark"] {
+  --theme-page-bg: #232825;
+  --theme-container-bg: #282d2a;
+  --theme-panel-bg: rgba(255, 255, 255, 0.05);
+  --theme-panel-strong: rgba(255, 255, 255, 0.09);
+  --theme-header: #282d2a;
+  --theme-text: #e9eeeb;
+  --theme-muted: #9aa8a5;
+  --theme-border: rgba(255, 255, 255, 0.16);
+  --theme-input-bg: rgba(255, 255, 255, 0.06);
+  --theme-code-bg: #191d1b;
+  --theme-code-text: #e2e4ea;
+  --app-primary: #d99a3e;
+  --app-primary-hover: #c78a35;
+  --app-primary-soft: rgba(217, 154, 62, 0.14);
+  --theme-accent: #d99a3e;
+  --theme-accent-hover: #c78a35;
+  --theme-accent-soft: rgba(217, 154, 62, 0.14);
+  --theme-header-accent: #d99a3e;
+  --theme-link: #d99a3e;
+  --glass-bg: #282d2a;
+  --glass-bd: rgba(255, 255, 255, 0.18);
+  --glass-inset: transparent;
+  --glass-shadow: transparent;
+  --glass-tile-bg: rgba(255, 255, 255, 0.06);
+  --glass-tile-bd: rgba(255, 255, 255, 0.16);
+  --glass-hover: rgba(217, 154, 62, 0.1);
+  --glass-panel-bg: #282d2a;
+  --glass-panel-bd: rgba(255, 255, 255, 0.16);
+  --glass-panel-shadow: transparent;
+  color-scheme: dark;
+}
+
+/* 极光（iOS 26 Liquid Glass · Aurora） */
+body[data-color-scheme="aurora"] {
+  --theme-page-bg: #e9efec;
+  --theme-container-bg: #f5f8f6;
+  --theme-panel-bg: rgba(31, 74, 66, 0.05);
+  --theme-panel-strong: rgba(31, 74, 66, 0.09);
+  --theme-text: #213d38;
+  --theme-muted: #6b8a80;
+  --theme-border: #c5d4cc;
+  --theme-input-bg: #f5f8f6;
+  --theme-code-bg: #dce7e1;
+  --theme-code-text: #213d38;
+  --theme-link: #1f4a42;
+  --app-primary: #1f4a42;
+  --app-primary-rgb: 31, 74, 66;
+  --app-primary-hover: #183a33;
+  --app-primary-soft: rgba(31, 74, 66, 0.1);
+  --theme-header: rgba(245, 248, 246, 0.85);
+  --theme-header-accent: #1f4a42;
+  --theme-accent: #1f4a42;
+  --theme-accent-hover: #183a33;
+  --theme-accent-soft: rgba(31, 74, 66, 0.1);
+  --glass-bg: #f5f8f6;
+  --glass-bd: #c5d4cc;
+  --glass-inset: transparent;
+  --glass-shadow: transparent;
+  --glass-tile-bg: #f5f8f6;
+  --glass-tile-bd: #d3e0d9;
+  --glass-hover: rgba(31, 74, 66, 0.07);
+  --glass-panel-bg: #f5f8f6;
+  --glass-panel-bd: #c5d4cc;
+  --glass-panel-shadow: transparent;
+  color-scheme: light;
+}
+
+/* 云雾蓝 · 亮蓝 */
+body[data-color-scheme="cloudblue"] {
+  --app-primary: var(--ui-primary);
+  --app-primary-rgb: 24, 95, 165;
+  --app-primary-hover: #124a80;
+  --app-primary-soft: rgba(24, 95, 165, 0.08);
+  --theme-page-bg: #eef4fb;
+  --theme-container-bg: #f6faff;
+  --theme-content-bg: transparent;
+  --theme-panel-bg: rgba(24, 95, 165, 0.05);
+  --theme-panel-strong: rgba(24, 95, 165, 0.09);
+  --theme-header: #f6faff;
+  --theme-header-accent: var(--ui-primary);
+  --theme-accent: var(--ui-primary);
+  --theme-accent-hover: #124a80;
+  --theme-accent-soft: rgba(24, 95, 165, 0.08);
+  --theme-text: #1a2b3d;
+  --theme-muted: var(--ui-text-2);
+  --theme-border: #d4e3f2;
+  --theme-input-bg: #f6faff;
+  --theme-code-bg: #e2ecf7;
+  --theme-code-text: #1a2b3d;
+  --theme-link: var(--ui-primary);
+  --glass-bg: #f6faff;
+  --glass-bd: #d4e3f2;
+  --glass-inset: transparent;
+  --glass-shadow: transparent;
+  --glass-tile-bg: #f6faff;
+  --glass-tile-bd: #e2ecf7;
+  --glass-hover: rgba(24, 95, 165, 0.07);
+  --glass-panel-bg: #f6faff;
+  --glass-panel-bd: #d4e3f2;
+  --glass-panel-shadow: transparent;
+  color-scheme: light;
+}
+
+/* 青瓷绿 · 浅绿 */
+body[data-color-scheme="celadon"] {
+  --app-primary: var(--ui-primary);
+  --app-primary-rgb: 15, 110, 86;
+  --app-primary-hover: #0b5642;
+  --app-primary-soft: rgba(15, 110, 86, 0.08);
+  --theme-page-bg: #eef8f3;
+  --theme-container-bg: #f4fbf7;
+  --theme-content-bg: transparent;
+  --theme-panel-bg: rgba(15, 110, 86, 0.05);
+  --theme-panel-strong: rgba(15, 110, 86, 0.09);
+  --theme-header: #f4fbf7;
+  --theme-header-accent: var(--ui-primary);
+  --theme-accent: var(--ui-primary);
+  --theme-accent-hover: #0b5642;
+  --theme-accent-soft: rgba(15, 110, 86, 0.08);
+  --theme-text: #16372d;
+  --theme-muted: var(--ui-text-2);
+  --theme-border: #cfe8dd;
+  --theme-input-bg: #f4fbf7;
+  --theme-code-bg: #dcefe6;
+  --theme-code-text: #16372d;
+  --theme-link: var(--ui-primary);
+  --glass-bg: #f4fbf7;
+  --glass-bd: #cfe8dd;
+  --glass-inset: transparent;
+  --glass-shadow: transparent;
+  --glass-tile-bg: #f4fbf7;
+  --glass-tile-bd: #e0f0e9;
+  --glass-hover: rgba(15, 110, 86, 0.07);
+  --glass-panel-bg: #f4fbf7;
+  --glass-panel-bd: #cfe8dd;
+  --glass-panel-shadow: transparent;
+  color-scheme: light;
+}
+
+/* 藕荷紫 · 浅紫 */
+body[data-color-scheme="lotus"] {
+  --app-primary: var(--ui-primary);
+  --app-primary-rgb: 83, 74, 183;
+  --app-primary-hover: #3f388f;
+  --app-primary-soft: rgba(83, 74, 183, 0.08);
+  --theme-page-bg: #f4f3fd;
+  --theme-container-bg: #f8f7ff;
+  --theme-content-bg: transparent;
+  --theme-panel-bg: rgba(83, 74, 183, 0.05);
+  --theme-panel-strong: rgba(83, 74, 183, 0.09);
+  --theme-header: #f8f7ff;
+  --theme-header-accent: var(--ui-primary);
+  --theme-accent: var(--ui-primary);
+  --theme-accent-hover: #3f388f;
+  --theme-accent-soft: rgba(83, 74, 183, 0.08);
+  --theme-text: #26215c;
+  --theme-muted: var(--ui-text-2);
+  --theme-border: #dedbf5;
+  --theme-input-bg: #f8f7ff;
+  --theme-code-bg: #e8e6fa;
+  --theme-code-text: #26215c;
+  --theme-link: var(--ui-primary);
+  --glass-bg: #f8f7ff;
+  --glass-bd: #dedbf5;
+  --glass-inset: transparent;
+  --glass-shadow: transparent;
+  --glass-tile-bg: #f8f7ff;
+  --glass-tile-bd: #eae8fa;
+  --glass-hover: rgba(83, 74, 183, 0.07);
+  --glass-panel-bg: #f8f7ff;
+  --glass-panel-bd: #dedbf5;
+  --glass-panel-shadow: transparent;
+  color-scheme: light;
+}
+
+/* 珊瑚豆沙 · 暖橙 */
+body[data-color-scheme="coral"] {
+  --app-primary: var(--ui-primary);
+  --app-primary-rgb: 153, 60, 29;
+  --app-primary-hover: #7a2e16;
+  --app-primary-soft: rgba(153, 60, 29, 0.08);
+  --theme-page-bg: #fdf5f1;
+  --theme-container-bg: #fff9f6;
+  --theme-content-bg: transparent;
+  --theme-panel-bg: rgba(153, 60, 29, 0.05);
+  --theme-panel-strong: rgba(153, 60, 29, 0.09);
+  --theme-header: #fff9f6;
+  --theme-header-accent: var(--ui-primary);
+  --theme-accent: var(--ui-primary);
+  --theme-accent-hover: #7a2e16;
+  --theme-accent-soft: rgba(153, 60, 29, 0.08);
+  --theme-text: #4a1b0c;
+  --theme-muted: var(--ui-text-2);
+  --theme-border: #f0dcd2;
+  --theme-input-bg: #fff9f6;
+  --theme-code-bg: #f8e8e0;
+  --theme-code-text: #4a1b0c;
+  --theme-link: var(--ui-primary);
+  --glass-bg: #fff9f6;
+  --glass-bd: #f0dcd2;
+  --glass-inset: transparent;
+  --glass-shadow: transparent;
+  --glass-tile-bg: #fff9f6;
+  --glass-tile-bd: #f6e5dd;
+  --glass-hover: rgba(153, 60, 29, 0.07);
+  --glass-panel-bg: #fff9f6;
+  --glass-panel-bd: #f0dcd2;
+  --glass-panel-shadow: transparent;
+  color-scheme: light;
+}
+
+/* 石墨蓝灰 · 中性灰 */
+body[data-color-scheme="graphite"] {
+  --app-primary: var(--ui-primary);
+  --app-primary-rgb: 95, 94, 90;
+  --app-primary-hover: #4a4946;
+  --app-primary-soft: rgba(95, 94, 90, 0.08);
+  --theme-page-bg: #f6f5f1;
+  --theme-container-bg: #faf9f6;
+  --theme-content-bg: transparent;
+  --theme-panel-bg: rgba(95, 94, 90, 0.05);
+  --theme-panel-strong: rgba(95, 94, 90, 0.09);
+  --theme-header: #faf9f6;
+  --theme-header-accent: var(--ui-primary);
+  --theme-accent: var(--ui-primary);
+  --theme-accent-hover: #4a4946;
+  --theme-accent-soft: rgba(95, 94, 90, 0.08);
+  --theme-text: #2c2c2a;
+  --theme-muted: var(--ui-text-2);
+  --theme-border: #dedcd5;
+  --theme-input-bg: #faf9f6;
+  --theme-code-bg: #eae8e1;
+  --theme-code-text: #2c2c2a;
+  --theme-link: var(--ui-primary);
+  --glass-bg: #faf9f6;
+  --glass-bd: #dedcd5;
+  --glass-inset: transparent;
+  --glass-shadow: transparent;
+  --glass-tile-bg: #faf9f6;
+  --glass-tile-bd: #eae8e1;
+  --glass-hover: rgba(95, 94, 90, 0.07);
+  --glass-panel-bg: #faf9f6;
+  --glass-panel-bd: #dedcd5;
+  --glass-panel-shadow: transparent;
+  color-scheme: light;
+}
+
