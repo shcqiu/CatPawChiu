@@ -343,6 +343,28 @@ function selectPlayLines(lines) {
     return out;
 }
 
+/** 轻量探测线路首段是否可达（Range 少量字节），用于过滤超时/死链线路 */
+async function probeLine(line, host) {
+    const url = clean(line?.url);
+    if (!/^https?:\/\//i.test(url)) return false;
+    try {
+        const r = await axios.get(url, {
+            headers: {'User-Agent': UA, Referer: `https://${host}/`, Range: 'bytes=0-1023'},
+            httpsAgent, family: 4, timeout: 3000, proxy: false,
+            responseType: 'arraybuffer', validateStatus: () => true,
+        });
+        return (r.status >= 200 && r.status < 400) && Buffer.from(r.data || []).length > 0;
+    } catch (_) { return false; }
+}
+
+/** 详情阶段并发探测候选线路，优先下发可播线路；全失败时保留原样 */
+async function filterPlayableLines(lines, host) {
+    if (lines.length <= 1) return lines;
+    const ok = await Promise.all(lines.map((l) => probeLine(l, host)));
+    const kept = lines.filter((_, i) => ok[i]);
+    return kept.length ? kept : lines;
+}
+
 async function detail(inReq) {
     const raw = inReq?.body?.id;
     const ids = Array.isArray(raw) ? raw : [raw];
@@ -369,7 +391,8 @@ async function detail(inReq) {
             const firstToken = clean(episodes[0].token || episodes[0].id);
             let lines = [];
             try { lines = await lineOptionsOf(firstToken, inReq?.server); } catch (_) { /* 线路拿不到就退回单线路 */ }
-            const selected = selectPlayLines(lines);
+            const host = (await hostsOf(inReq?.server))[0] || HOSTS[0];
+            const selected = await filterPlayableLines(selectPlayLines(lines), host);
 
             if (selected.length > 1) {
                 // 客户端不合并重名源，所以每条线路用「懂片帝-线路名」区分

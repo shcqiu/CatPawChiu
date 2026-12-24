@@ -9,9 +9,45 @@
  *   m3u8 播放地址需 ck 签名，本文件自带 /proxy/yueyue/* 代理路由完成鉴权与分片转发。
  */
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import {we, md5, R0, Pe, u0, v0, Jn, Dn, ea, x0, A0} from './niuer-kit.js';
 
 const HOST = 'https://u.yyxdmn.com/api';
+const API_HOST = 'u.yyxdmn.com';
+
+/**
+ * 部分网络（含 karing TUN / 本地 DNS 污染）把 u.yyxdmn.com 解析到不可达的
+ * 198.20.0.109，导致 init_v2/list_v2 全部 15s 超时。这里用 DoH 取权威 A 记录
+ * （u.yyxdmn.com.wsglb0.com → 138.113.x / 14.0.41.x），以自定义 lookup 固定到真实 IP。
+ */
+const dohCache = {ips: [], at: 0};
+async function dohIps() {
+    if (dohCache.ips.length && Date.now() - dohCache.at < 60 * 1000) return dohCache.ips;
+    try {
+        const r = await we.get('https://223.5.5.5/resolve', {
+            params: {name: API_HOST, type: 'A'},
+            headers: {Accept: 'application/dns-json'},
+            timeout: 5000, proxy: false,
+        });
+        const d = typeof r.data === 'string' ? JSON.parse(r.data) : (r.data || {});
+        const ips = (Array.isArray(d.Answer) ? d.Answer : [])
+            .filter((a) => Number(a.type) === 1 && /^\d+\.\d+\.\d+\.\d+$/.test(String(a.data || '')))
+            .map((a) => a.data);
+        if (ips.length) { dohCache.ips = ips; dohCache.at = Date.now(); return ips; }
+    } catch (_) { /* DoH 失败时沿用系统解析 */ }
+    return dohCache.ips || [];
+}
+function lookupFor(ip) {
+    return (hostname, options, cb) => {
+        if (typeof options === 'function') { cb = options; options = {}; }
+        options = options || {};
+        if (String(hostname).toLowerCase() !== API_HOST || !ip) {
+            return dns.lookup(hostname, options, cb);
+        }
+        if (options.all) return cb(null, [{address: ip, family: 4}]);
+        return cb(null, ip, 4);
+    };
+}
 const AES_KEY = 'aZ9$kU5%qI7=yC2=zH2#gM0@pX7^wF3a';
 const AES_IV = 'hY2&tN3]kF7,dL7=';
 const SIGN_SALT = 'zD9[bM4~sF4~uY2)';
@@ -81,22 +117,38 @@ function decrypt(body) {
 
 async function api(path, params = null, skipInit = false) {
     if (!skipInit && !st.badci) await init();
+    const ips = await dohIps();
     const t = String(Date.now());
     const body = params == null ? '' : new URLSearchParams(params).toString();
-    const r = await we.post(HOST + path, body, {
-        headers: headers(t),
-        timeout: 15000,
-        responseType: 'text',
-        transformResponse: [x => x],
-        validateStatus: s => s >= 200 && s < 500,
-    });
-    if (r.status >= 400) throw new Error(`悦悦请求失败 ${r.status}`);
-    const plain = decrypt(String(r.data ?? ''));
-    if (!plain) throw new Error('悦悦配置解密失败');
-    let data;
-    try { data = JSON.parse(plain); } catch { data = {}; }
-    if (data.code && data.code !== 10000) throw new Error(data.message || `悦悦请求异常 ${data.code}`);
-    return data;
+    // DoH 返回的多个真实 IP 里个别会 ECONNRESET/超时，逐个尝试，任一成功即返回
+    const tries = ips.length ? ips.map((ip) => lookupFor(ip)) : [undefined];
+    let lastErr;
+    for (const lookup of tries) {
+        try {
+            const r = await we.post(HOST + path, body, {
+                headers: headers(t),
+                timeout: 6000,
+                responseType: 'text',
+                transformResponse: [x => x],
+                validateStatus: s => s >= 200 && s < 500,
+                ...(lookup ? {lookup} : {}),
+            });
+            if (r.status >= 400) { lastErr = new Error(`悦悦请求失败 ${r.status}`); continue; }
+            const plain = decrypt(String(r.data ?? ''));
+            if (!plain) { lastErr = new Error('悦悦配置解密失败'); continue; }
+            let data;
+            try { data = JSON.parse(plain); } catch { data = {}; }
+            if (data.code && data.code !== 10000) {
+                lastErr = new Error(data.message || `悦悦请求异常 ${data.code}`);
+                continue;
+            }
+            return data;
+        } catch (e) {
+            lastErr = e;
+            // 网络超时/重置时换下一个 IP；业务错误（解密失败等）也允许换 IP 重试
+        }
+    }
+    throw lastErr || new Error('悦悦请求失败');
 }
 
 async function init() {

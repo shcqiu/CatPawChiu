@@ -92,6 +92,40 @@ async function category(inReq) {
     return {page, pagecount: list.length ? 9999 : 1, limit: 12, total: list.length ? 999999 : 0, list};
 }
 
+/** 轻量探测首集是否可播放（Range 少量字节），带总超时预算 */
+async function probeFirst(url, header, budget) {
+    if (!/^https?:\/\//i.test(String(url || ''))) return false;
+    try {
+        const r = await axios.get(url, {
+            headers: {Range: 'bytes=0-1023', ...(header || {})},
+            timeout: budget,
+            proxy: false,
+            responseType: 'arraybuffer',
+            validateStatus: () => true,
+        });
+        return (r.status >= 200 && r.status < 400) && Buffer.from(r.data || []).length > 0;
+    } catch (_) { return false; }
+}
+
+/**
+ * 详情阶段并发探测每条线路首集，过滤掉超时/失效线路，避免客户端默认点到死链 loading failed。
+ * 全部不可达时保留原线路（可能是客户端网络差异，不擅自清空）。
+ */
+async function filterPlayableLines(froms, plays) {
+    if (froms.length <= 1) return {froms, plays};
+    const firstIds = plays.map((p) => String(p || '').split('#')[0].split('$').pop());
+    const probes = await Promise.all(firstIds.map(async (id) => {
+        const r = await resolvePlay(id);
+        const ok = await probeFirst(r.url, r.header, 3000);
+        return ok;
+    }));
+    const keptFroms = [], keptPlays = [];
+    for (let i = 0; i < froms.length; i++) {
+        if (probes[i]) { keptFroms.push(froms[i]); keptPlays.push(plays[i]); }
+    }
+    return keptFroms.length ? {froms: keptFroms, plays: keptPlays} : {froms, plays};
+}
+
 async function detail(inReq) {
     const raw = inReq.body?.id;
     const ids = Array.isArray(raw) ? raw : [raw];
@@ -118,6 +152,7 @@ async function detail(inReq) {
             }
             if (eps.length) { froms.push(label); plays.push(eps.join('#')); }
         }
+        const picked = froms.length ? await filterPlayableLines(froms, plays) : {froms, plays};
         list.push({
             vod_id: id,
             vod_name: String(v.vod_name || ''),
@@ -128,14 +163,14 @@ async function detail(inReq) {
             vod_actor: String(v.vod_actor || ''),
             vod_director: String(v.vod_director || ''),
             vod_remarks: String(v.vod_remarks || ''),
-            ...(froms.length ? {vod_play_from: froms.join('$$$'), vod_play_url: plays.join('$$$')} : {}),
+            ...(picked.froms.length ? {vod_play_from: picked.froms.join('$$$'), vod_play_url: picked.plays.join('$$$')} : {}),
         });
     }
     return {list};
 }
 
-async function play(inReq) {
-    const raw = String(inReq.body?.id || '');
+/** 把 detail 编码的分集 ID 解析为真实可播地址；解析服务逐个尝试，避免单点失效 */
+async function resolvePlay(raw) {
     try {
         const o = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
         const url = String(o.url || '');
@@ -144,24 +179,32 @@ async function play(inReq) {
         if (o.u) header['User-Agent'] = o.u;
         const parsers = Array.isArray(o.p) ? o.p : [];
         if (parsers.length && url) {
-            const parseUrl = parsers[0] + encodeURIComponent(url);
-            try {
-                const resp = await axios.get(parseUrl, {
-                    headers: {'User-Agent': UA, Referer: BASE},
-                    timeout: TIMEOUT_NORMAL,
-                    proxy: false,
-                    validateStatus: () => true,
-                });
-                const d = typeof resp.data === 'string' ? JSON.parse(resp.data) : resp.data;
-                const real = d?.url || d?.data?.url || '';
-                if (real) return {parse: 0, url: real, header};
-            } catch (_) { /* 解析服务不可用则把解析地址交给客户端 */ }
-            return {parse: 1, url: parseUrl, header};
+            let lastParseUrl = '';
+            for (const parser of parsers) {
+                const parseUrl = String(parser || '') + encodeURIComponent(url);
+                lastParseUrl = lastParseUrl || parseUrl;
+                try {
+                    const resp = await axios.get(parseUrl, {
+                        headers: {'User-Agent': UA, Referer: BASE},
+                        timeout: TIMEOUT_NORMAL,
+                        proxy: false,
+                        validateStatus: () => true,
+                    });
+                    const d = typeof resp.data === 'string' ? JSON.parse(resp.data) : resp.data;
+                    const real = d?.url || d?.data?.url || '';
+                    if (real) return {parse: 0, url: real, header};
+                } catch (_) { /* 换下一个解析服务 */ }
+            }
+            return {parse: 1, url: lastParseUrl, header};
         }
         return {parse: 0, url, header};
     } catch (_) {
         return {parse: 0, url: raw, header: {}};
     }
+}
+
+async function play(inReq) {
+    return resolvePlay(String(inReq.body?.id || ''));
 }
 
 async function search(inReq) {
