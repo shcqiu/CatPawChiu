@@ -2,6 +2,9 @@ import React, {useEffect, useState} from 'react';
 import {Button, Form, Input, InputNumber, Switch, message} from 'antd';
 import {MinusCircleOutlined, PlusOutlined} from '@ant-design/icons';
 import {http} from './http.js';
+import {useSortable} from '@dnd-kit/sortable';
+import {CSS} from '@dnd-kit/utilities';
+import {SOURCE_GROUPS} from './source-groups.js';
 import {StatusTags} from './pan-cards.jsx';
 import {SiteDomainSetting, EmbySetting, JsonListSetting, KeyValueSetting, TgChannelSetting, TgSouSetting, TgVideoSetting} from './settings-forms.jsx';
 import {PanSiteSetting, PanSouSetting, DudbSetting, JsFilesSetting} from './more-settings.jsx';
@@ -393,14 +396,14 @@ const TableRow = (props) => {
 /** 站源配置能力由后端 /website/sources 声明（schema 驱动），此处不再硬编码映射 */
 
 /** 配置里站源 key 带 nodejs_ 前缀，域名相关接口用裸 key */
-const bareKey = (key) => (key || '').replace(/^nodejs_/, '');
+export const bareKey = (key) => (key || '').replace(/^nodejs_/, '');
 
 /** 站源名结尾的分类后缀（`花卷 [网盘]`），与后端 router.js 的正则保持一致 */
 const GROUP_SUFFIX_RE = /\s*[\[〖][^\[\]〖〗]{1,8}[\]〗]\s*$/;
-const stripGroupSuffix = (name) => String(name || '').replace(GROUP_SUFFIX_RE, '').trim();
+export const stripGroupSuffix = (name) => String(name || '').replace(GROUP_SUFFIX_RE, '').trim();
 
 /** 与后端 site-order.js 一致：传入的去重前置，SOURCE_GROUPS 里没提到的按默认顺序补齐 */
-const normalizeGroupOrder = (order) => {
+export const normalizeGroupOrder = (order) => {
   const out = []
   const seen = new Set()
   for (const item of Array.isArray(order) ? order : []) {

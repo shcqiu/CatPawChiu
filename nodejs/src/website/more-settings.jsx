@@ -3,7 +3,7 @@ import {Alert, Button, Divider, Form, Input, InputNumber, Modal, Select, Space, 
 import dayjs from 'dayjs'
 import {http} from './http.js';
 import {CfgFooter} from './settings-forms.jsx';
-import {PANSOU_CHANNELS, psoOpts, ADD_KINDS, KIND_LABELS} from './constants.js';
+import {PANSOU_CHANNELS, PANSOU_PLUGINS, PANSOU_CLOUD_TYPES, psoOpts, ADD_KINDS, KIND_LABELS} from './constants.js';
 
 
 export function WebDavSync() {
