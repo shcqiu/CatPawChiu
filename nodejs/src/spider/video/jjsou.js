@@ -15,7 +15,7 @@
  * 每类网盘一个文件夹，点进去是单条资源，详情走统一网盘解析。
  */
 import axios from 'axios';
-import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey, buildVodLinks} from '../../util/pan.js';
+import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey, buildVodLinks, panItemVodId, parsePanItemVodId} from '../../util/pan.js';
 import {TIMEOUT_LONG, TIMEOUT_SHORT} from '../../util/timeouts.js';
 import {sortFolders} from '../../util/folder-sort.js';
 
@@ -83,6 +83,13 @@ function withPwd(url, pwd) {
 
 const encodeId = (obj) => Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
 function decodeId(raw) {
+    const p = parsePanItemVodId(raw);
+    if (p) {
+        const links = Array.isArray(p.links) && p.links.length
+            ? p.links
+            : [{url: p.url, title: p.title || p.name || '', pan: p.pan || ''}];
+        return {name: p.name || p.title || '搜索结果', title: p.title || p.name || '', scope: 'item', links};
+    }
     try {
         const obj = JSON.parse(Buffer.from(String(raw || ''), 'base64url').toString('utf8'));
         return obj && Array.isArray(obj.links) ? obj : null;
@@ -208,9 +215,11 @@ async function category(inReq) {
         const url = cleanText(link.url);
         if (!url) continue;
         const panName = getPanInfos().find((p) => p.key === link.pan)?.name || '网盘';
+        const vname = cleanText(link.title) || `资源${i + 1}`;
+        const panVodId = panItemVodId({url, title: vname, name: vname, pan: link.pan || ''});
         const entry = {
-            vod_id: encodeId({name: pack.name || '搜索结果', title: cleanText(link.title) || `资源${i + 1}`, scope: 'item', links: [link]}),
-            vod_name: cleanText(link.title) || `资源${i + 1}`,
+            vod_id: panVodId || encodeId({name: pack.name || '搜索结果', title: vname, scope: 'item', links: [link]}),
+            vod_name: vname,
             vod_remarks: `${panName} · ${shortUrl(url)}`,
             vod_content: `JJ搜结果：${url}`,
         };

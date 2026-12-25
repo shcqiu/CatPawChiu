@@ -93,14 +93,27 @@ function parseShareText(raw) {
 export function panItemVodId(payload) {
     const obj = payload && typeof payload === 'object' ? {...payload} : {url: String(payload || '')};
     const links = buildVodLinks([{url: obj.url, password: obj.password || obj.pwd || ''}]);
-    const url = links[0]?.url || String(obj.url || '').trim();
+    let url = links[0]?.url || String(obj.url || '').trim();
     if (!/^https?:\/\//i.test(url)) return '';
+    // 提取码统一只放 URL 的 ?pwd= 里，不另带 password 字段：
+    // 实测原生盘检在 URL 有 ?password= 且另有 password 字段时，会再拼一个 &pwd= 造成双参数。
+    try {
+        const u = new URL(url);
+        const pwd = u.searchParams.get('password') || u.searchParams.get('pwd') || '';
+        for (const k of [...u.searchParams.keys()]) {
+            if (/^(pwd|password|passcode)$/i.test(k)) u.searchParams.delete(k);
+        }
+        if (pwd) u.searchParams.set('pwd', pwd);
+        url = u.toString();
+    } catch (_) { /* 保留原 url */ }
     let is115 = false;
     try {
         is115 = /(^|\.)115\.com$|(^|\.)115cdn\.com$/.test(new URL(url).hostname.toLowerCase());
     } catch (_) { is115 = false; }
-    const body = {...obj, url, name: obj.name || obj.title || ''};
-    if (links[0]?.password) body.password = links[0].password;
+    const body = {url, name: obj.name || obj.title || '', title: obj.title || obj.name || ''};
+    if (obj.pan) body.pan = obj.pan;
+    // 多链接分组卡片（如盘搜同图合并）保留完整 links，供自身 detail 还原全部线路
+    if (Array.isArray(obj.links) && obj.links.length) body.links = obj.links;
     return (is115 ? 'pan115://' : 'panitem://') + Buffer.from(JSON.stringify(body), 'utf-8').toString('base64');
 }
 

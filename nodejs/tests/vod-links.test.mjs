@@ -75,7 +75,16 @@ test('panItemVodId / parsePanItemVodId 对齐神秘源 panitem://、pan115:// �
 
     const u115 = panItemVodId({url: 'https://115cdn.com/s/swl123abc?password=CNMB', title: '测试', pan: '115'});
     assert.ok(u115.startsWith('pan115://'));
-    assert.equal(parsePanItemVodId(u115).url.includes('password=CNMB'), true);
+    const p115 = parsePanItemVodId(u115);
+    assert.equal(p115.url, 'https://115cdn.com/s/swl123abc?pwd=CNMB');
+    assert.equal('password' in p115, false);
+
+    // 多链接分组卡片保留完整 links 供 detail 还原，同时给原生盘检单条主 url
+    const multi = parsePanItemVodId(panItemVodId({
+        url: 'https://pan.quark.cn/s/aaa111', title: '组', links: ['https://pan.quark.cn/s/aaa111', 'https://pan.quark.cn/s/bbb222'],
+    }));
+    assert.deepEqual(multi.links, ['https://pan.quark.cn/s/aaa111', 'https://pan.quark.cn/s/bbb222']);
+    assert.equal(multi.url, 'https://pan.quark.cn/s/aaa111');
 
     assert.equal(parsePanItemVodId('guanying_link@@@abc'), null);
     assert.equal(panItemVodId(''), '');

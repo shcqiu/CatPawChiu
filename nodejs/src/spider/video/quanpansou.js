@@ -14,7 +14,7 @@
  * 复用 pan.js 的统一网盘解析与去重键，播放/中转也走它。
  */
 import req from '../../util/req.js';
-import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey, buildVodLinks} from '../../util/pan.js';
+import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey, buildVodLinks, panItemVodId, parsePanItemVodId} from '../../util/pan.js';
 import {TIMEOUT_NORMAL, TIMEOUT_SLOW} from '../../util/timeouts.js';
 import {sortFolders} from '../../util/folder-sort.js';
 
@@ -77,6 +77,13 @@ function withPwd(url, pwd) {
 
 const encodeId = (obj) => Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
 function decodeId(raw) {
+    const p = parsePanItemVodId(raw);
+    if (p) {
+        const links = Array.isArray(p.links) && p.links.length
+            ? p.links
+            : [{url: p.url, title: p.title || p.name || '', pan: p.pan || ''}];
+        return {name: p.name || p.title || '搜索结果', title: p.title || p.name || '', scope: 'item', links};
+    }
     try {
         const obj = JSON.parse(Buffer.from(String(raw || ''), 'base64url').toString('utf8'));
         return obj && Array.isArray(obj.links) ? obj : null;
@@ -233,10 +240,11 @@ async function category(inReq) {
         const url = cleanText(typeof link === 'string' ? link : link?.url);
         const panKey = typeof link === 'string' ? '' : (link?.pan || '');
         const info = getPanInfos().find((p) => p.key === panKey);
+        const vname = cleanText(typeof link === 'string' ? '' : link?.title) || `资源${i + 1}`;
+        const panVodId = panItemVodId({url, title: vname, name: vname, pan: panKey});
         const entry = {
-            vod_id: encodeId({name: pack.name || '搜索结果', title: cleanText(typeof link === 'string' ? '' : link?.title) || `资源${i + 1}`,
-                              scope: 'item', links: [link]}),
-            vod_name: cleanText(typeof link === 'string' ? '' : link?.title) || `资源${i + 1}`,
+            vod_id: panVodId || encodeId({name: pack.name || '搜索结果', title: vname, scope: 'item', links: [link]}),
+            vod_name: vname,
             vod_remarks: `${info?.name || '网盘'} · ${String(url).replace(/^https?:\/\//i, '').slice(0, 40)}`,
             vod_content: `全盘搜结果：${url}`,
         };

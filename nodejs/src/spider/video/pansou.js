@@ -15,7 +15,7 @@
  *   带 res:'results'                    -> data.results（旧实现，已弃用）
  */
 import req from '../../util/req.js';
-import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey, buildVodLinks} from '../../util/pan.js';
+import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey, buildVodLinks, panItemVodId, parsePanItemVodId} from '../../util/pan.js';
 import {TIMEOUT_SLOW} from '../../util/timeouts.js';
 import {sortFolders} from '../../util/folder-sort.js';
 
@@ -299,8 +299,13 @@ async function category(inReq) {
         const id = Buffer.from(JSON.stringify({name: bucket.title, links: bucket.links}), 'utf8').toString('base64url');
         const pans = [...new Set(bucket.links.map((x) => panOf(x, token.cloudType)?.name).filter(Boolean))].join('/');
         const source = bucket.source.replace(/^(tg:|plugin:)/, '');
+        // 列表页原生盘检只从 panitem:// vod_id 读分享链接；bucket 多链接存入 links 供点击 detail 还原全部线路
+        const panVodId = panItemVodId({
+            url: bucket.links[0], title: bucket.title, name: bucket.title,
+            pan: token.cloudType || '', links: bucket.links,
+        });
         const entry = {
-            vod_id: id,
+            vod_id: panVodId || id,
             vod_name: bucket.title,
             vod_pic: bucket.pic,
             vod_remarks: `${pans}${source ? ' · ' + source : ''}`,
@@ -328,11 +333,17 @@ async function detail(inReq) {
     const raw = Array.isArray(inReq.body?.id) ? inReq.body.id[0] : inReq.body?.id;
     const s = String(raw || '');
     let pack = null;
-    try {
-        pack = JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
-    } catch (_) {
-        // 兼容旧版「链接1|链接2」的 id
-        if (/^https?:\/\//i.test(s)) pack = {name: '搜索结果', links: s.split('|')};
+    const panObj = parsePanItemVodId(s);
+    if (panObj) {
+        const rawLinks = Array.isArray(panObj.links) && panObj.links.length ? panObj.links : [panObj.url];
+        pack = {name: panObj.name || panObj.title || '搜索结果', links: rawLinks};
+    } else {
+        try {
+            pack = JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
+        } catch (_) {
+            // 兼容旧版「链接1|链接2」的 id
+            if (/^https?:\/\//i.test(s)) pack = {name: '搜索结果', links: s.split('|')};
+        }
     }
     const links = Array.isArray(pack?.links)
         ? pack.links.map((x) => (typeof x === 'string' ? x : x?.url)).filter(Boolean)

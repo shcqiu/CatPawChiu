@@ -12,7 +12,7 @@
  * 上游包里的 quanpan（全盘）其实是同一套接口的另一层皮，没必要重复注册两份源。
  */
 import req from '../../util/req.js';
-import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey as panShareKey, buildVodLinks} from '../../util/pan.js';
+import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey as panShareKey, buildVodLinks, panItemVodId, parsePanItemVodId} from '../../util/pan.js';
 import {TIMEOUT_SHORT, TIMEOUT_SLOW} from '../../util/timeouts.js';
 import {sortFolders} from '../../util/folder-sort.js';
 
@@ -78,6 +78,13 @@ async function searchApi(kw, token) {
 
 const encodeId = (obj) => Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
 const decodeId = (s) => {
+    const p = parsePanItemVodId(s);
+    if (p) {
+        const links = Array.isArray(p.links) && p.links.length
+            ? p.links
+            : [{url: p.url, title: p.title || p.name || '', pan: p.pan || ''}];
+        return {name: p.name || p.title || '搜索结果', title: p.title || p.name || '', scope: 'item', links};
+    }
     try {
         const o = JSON.parse(Buffer.from(String(s || ''), 'base64url').toString('utf8'));
         return o && Array.isArray(o.links) ? o : null;
@@ -218,8 +225,10 @@ async function category(inReq) {
         const panKey = link.pan || panOf(url, link.pan)?.key || '';
         const info = infos.find((p) => p.key === panKey);
         const title = cleanText(link.title) || cleanText(pack.name) || `资源${i + 1}`;
+        // 原生列表盘检只认 panitem:///pan115:// 编码的 vod_id（v1.5.109 实测 vod_links 字段不被列表读取）
+        const panVodId = panItemVodId({url, title, name: title, pan: panKey});
         const entry = {
-            vod_id: encodeId({name: pack.name || '搜索结果', title, scope: 'item', links: [{...link, url}]}),
+            vod_id: panVodId || encodeId({name: pack.name || '搜索结果', title, scope: 'item', links: [{...link, url}]}),
             vod_name: title,
             vod_pic: info?.pic || '',
             vod_remarks: `${info?.name || panKey || '网盘'} · ${shortUrl(url)}`,
