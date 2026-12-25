@@ -1,9 +1,300 @@
 import {load} from 'cheerio';
+import https from 'node:https';
+import {isIP} from 'node:net';
+import axios from 'axios';
 import {ua, init as _init, detail as _detail, proxy, play, buildVodLinks} from '../../util/pan.js';
 import {createSmartUrl, cmsClassValidate} from '../../util/smart-url.js';
 import {resolveSubClasses, buildFilters} from '../../util/maccms-subclass.js';
 import {TIMEOUT_SHORT} from '../../util/timeouts.js';
+import {defaultPosterUrl, defaultPosterHandler} from '../../util/poster-asset.js';
 import registerSpiderRoutes from './register.js';
+
+const IMG_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const coverHttpsAgent = new https.Agent({keepAlive: true, family: 4, maxSockets: 8, maxFreeSockets: 4, keepAliveMsecs: 30000});
+
+// 直连实测 TLS 被重置、返回 52B 占位小图或文件大面积 404、需要服务端代拉（或代拉+豆瓣补图）的图床
+const COVER_PROXY_HOSTS = new Set([
+    'img.picbf.com', 'ku.dzzui.com', 'assets.heimuer.tv', 'img.bdzyimg1.com',
+    'gimg0.baidu.com', 'img.ffzy888.com', 'img.lzzyimg.com', 'pic.ry-pic.com',
+    'ry-pic.com', 'nxog.top',
+]);
+// 国内直连常被 RST 的图床在代拉失败时可回落到本机代理出口（非本机环境端口不通会立即拒绝，毫秒级跳过）
+const LOCAL_PROXY_PORTS = [3066, 3065, 3067];
+
+const PLACEHOLDER_IMG_RE = /\/(?:loading|load|logo|blank|default|placeholder)\.(?:png|gif|jpe?g)$/i;
+
+/**
+ * 清洗上游封面 URL：
+ *  - 剥掉 /img.php?url= 站点代理壳、&amp; 实体、协议相对 //
+ *  - 剥离豆瓣 ?@Referer=... 非标准超长后缀（带空格/控制字符会导致客户端 URL 解析直接失败）
+ *  - 从「/空https://xxx/https://yyy/...」这类拼接脏数据中提取合法 http(s) 图片地址
+ *  - 剔除 loading.png / logo.png 等站点占位图
+ * @returns 干净的图片 URL；无可用封面时返回 ''
+ */
+export function cleanCoverUrl(raw) {
+    if (!raw) return '';
+    let s = String(raw).trim().replace(/&amp;/g, '&');
+    if (!s) return '';
+    const proxyMatch = s.match(/^(?:https?:\/\/[^/]+)?\/(?:img|db)\.php\?url=(.+)$/i);
+    if (proxyMatch) {
+        try { s = decodeURIComponent(proxyMatch[1]); } catch { s = proxyMatch[1]; }
+    }
+    if (s.startsWith('//')) s = 'https:' + s;
+    if (/^\/[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(\/|$)/i.test(s)) s = 'https://' + s.slice(1);
+    // 豆瓣图床优先剥掉 ? 后非标准后缀（其 @Referer 参数值里自带 https://，不能按多链接拼接处理）
+    if (/^https?:\/\/([^/]+\.)?doubanio\.com\//i.test(s)) {
+        try {
+            const u0 = new URL(s);
+            if (u0.pathname && !/https?:/i.test(u0.pathname)) return u0.origin + u0.pathname;
+        } catch { /* 落到通用清洗 */ }
+    }
+    const httpMarks = [...s.matchAll(/https?:\/\//gi)].map(m => m.index);
+    const startsHttp = httpMarks.length > 0 && httpMarks[0] === 0;
+    if (!startsHttp) {
+        const cands = [];
+        for (let i = 0; i < httpMarks.length; i++) {
+            const start = httpMarks[i];
+            const end = i + 1 < httpMarks.length ? httpMarks[i + 1] : s.length;
+            const seg = s.slice(start, end).split(/[\s"'<>，。]/)[0];
+            try {
+                const u = new URL(seg);
+                if (u.hostname.includes('.') && !/https?:/i.test(u.pathname)) cands.push(seg);
+            } catch { /* 跳过不完整片段 */ }
+        }
+        if (!cands.length) return '';
+        s = cands[cands.length - 1];
+    }
+    if (!/^https?:\/\//i.test(s)) return '';
+    try {
+        const u = new URL(s);
+        if (!u.hostname.includes('.')) return '';
+        if (/(^|\.)doubanio\.com$/i.test(u.hostname)) {
+            return u.origin + u.pathname;
+        }
+        if (PLACEHOLDER_IMG_RE.test(u.pathname)) return '';
+        return u.toString();
+    } catch {
+        return '';
+    }
+}
+
+/** 防止 /poster 被滥用扫描内网：仅允许公网 http(s) 目标 */
+function isSafeCoverTarget(url) {
+    try {
+        const u = new URL(url);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+        const h = u.hostname.toLowerCase();
+        if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return false;
+        if (isIP(h)) {
+            if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(h)) return false;
+            const m = h.match(/^172\.(\d+)\./);
+            if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return false;
+            if (h.startsWith('::1') || h.startsWith('fc') || h.startsWith('fd')) return false;
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** 校验图片魔数并过滤防盗链返回的十几字节占位像素图，返回准确 MIME */
+function sniffImageMime(buf) {
+    if (!buf || buf.length < 500) return '';
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+    if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) return 'image/gif';
+    if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+    return '';
+}
+
+function coverReferer(url) {
+    try {
+        const u = new URL(url);
+        if (/(^|\.)doubanio\.com$/i.test(u.hostname)) return 'https://www.douban.com/';
+        return '';
+    } catch {
+        return '';
+    }
+}
+
+async function fetchCoverBytes(url, proxyCfg = false) {
+    if (!isSafeCoverTarget(url)) return {ok: false, netFail: false};
+    const referer = coverReferer(url);
+    try {
+        const r = await axios.get(url, {
+            httpsAgent: coverHttpsAgent,
+            family: 4,
+            // 显式 false：禁止 axios 读取进程环境变量里可能失效的 HTTP_PROXY/HTTPS_PROXY
+            proxy: proxyCfg || false,
+            timeout: proxyCfg ? 7000 : 6000,
+            responseType: 'arraybuffer',
+            maxContentLength: 8 * 1024 * 1024,
+            validateStatus: () => true,
+            headers: {'User-Agent': IMG_UA, ...(referer ? {Referer: referer} : {})},
+        });
+        if (r.status !== 200) return {ok: false, netFail: false};
+        const buf = Buffer.from(r.data || []);
+        const type = sniffImageMime(buf);
+        // 200 但内容是 52B 占位像素图：视为无效（可尝试豆瓣补图），无需换代理重拉
+        return type ? {ok: true, type, body: buf} : {ok: false, netFail: false};
+    } catch {
+        return {ok: false, netFail: true};
+    }
+}
+
+async function fetchWithFallback(url) {
+    const direct = await fetchCoverBytes(url, false);
+    if (direct.ok) return {type: direct.type, body: direct.body};
+    // 只有网络层失败（超时/RST/TLS 断开）才换本机代理出口；明确 404 直接走豆瓣补图
+    if (direct.netFail) {
+        for (const port of LOCAL_PROXY_PORTS) {
+            const hit = await fetchCoverBytes(url, {host: '127.0.0.1', port, protocol: 'http'});
+            if (hit.ok) return {type: hit.type, body: hit.body};
+        }
+    }
+    return null;
+}
+
+const normTitle = (s) => String(s || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+const suggestCache = new Map();
+const suggestAt = new Map();
+const suggestPending = new Map();
+// 豆瓣 suggest 并发闸门：避免整页补图同时打豆瓣触发反爬限流
+let suggestActive = 0;
+const suggestQueue = [];
+const acquireSuggestSlot = () => new Promise((resolve) => {
+    if (suggestActive < 3) { suggestActive++; resolve(); }
+    else suggestQueue.push(resolve);
+});
+const releaseSuggestSlot = () => {
+    suggestActive--;
+    const next = suggestQueue.shift();
+    if (next) { suggestActive++; next(); }
+};
+
+function findDoubanPosterByTitle(title) {
+    const key = normTitle(title);
+    if (!key) return Promise.resolve('');
+    if (suggestCache.has(key) && Date.now() - (suggestAt.get(key) || 0) < 30 * 60 * 1000) {
+        return Promise.resolve(suggestCache.get(key));
+    }
+    if (suggestPending.has(key)) return suggestPending.get(key);
+    const task = (async () => {
+        await acquireSuggestSlot();
+        let posterUrl = '';
+        try {
+            const r = await axios.get(`https://movie.douban.com/j/subject_suggest?q=${encodeURIComponent(String(title).slice(0, 60))}`, {
+                proxy: false,
+                timeout: 5000,
+                headers: {'User-Agent': IMG_UA, 'Referer': 'https://movie.douban.com/', 'Accept': 'application/json'},
+                validateStatus: () => true,
+            });
+            if (r.status === 200 && Array.isArray(r.data) && r.data.length) {
+                const exact = r.data.find((x) => x && normTitle(x.title) === key && x.img);
+                const pick = exact || r.data.find((x) => x && x.img);
+                if (pick?.img) posterUrl = cleanCoverUrl(pick.img);
+            }
+        } catch { /* 豆瓣搜索失败则由外层回默认封面 */ } finally {
+            releaseSuggestSlot();
+        }
+        if (suggestCache.size > 300) { suggestCache.clear(); suggestAt.clear(); }
+        suggestCache.set(key, posterUrl);
+        suggestAt.set(key, Date.now());
+        suggestPending.delete(key);
+        return posterUrl;
+    })();
+    suggestPending.set(key, task);
+    return task;
+}
+
+const posterCache = new Map();
+const posterPending = new Map();
+
+function posterProxyUrl(inReq, targetUrl, title) {
+    const base = defaultPosterUrl(inReq, '/poster');
+    if (!base) return targetUrl || '';
+    const params = new URLSearchParams();
+    if (targetUrl) params.set('u', Buffer.from(targetUrl, 'utf8').toString('base64url'));
+    if (title) params.set('t', String(title).slice(0, 60));
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : targetUrl || '';
+}
+
+/** 列表/详情共用的封面地址决策：能直连的直返，防盗链/被墙/死链走本源 /poster 代理补图 */
+export function resolveCoverPic(inReq, raw, title = '') {
+    const cleaned = cleanCoverUrl(raw);
+    if (cleaned) {
+        try {
+            const u = new URL(cleaned);
+            const host = u.hostname.toLowerCase();
+            // 同一封面库的国内直连镜像：xinlangtupian 直连被重置，image.maimn.com 同路径实测 100% 200
+            if (host === 'xinlangtupian.com') {
+                u.hostname = 'image.maimn.com';
+                u.protocol = 'https:';
+                return u.toString();
+            }
+            // 原始串是「/空https://...」等拼接脏数据时，提取出的直链往往也是死图，交给代理走豆瓣补图
+            const dirtyRaw = /\/空|空https?:/.test(String(raw || ''));
+            const needProxy = [...COVER_PROXY_HOSTS].some(d => host === d || host.endsWith('.' + d));
+            if (dirtyRaw || host.endsWith('.doubanio.com') || needProxy) {
+                return posterProxyUrl(inReq, cleaned, title);
+            }
+        } catch { /* 已校验 URL，忽略 */ }
+        return cleaned;
+    }
+    if (title) return posterProxyUrl(inReq, '', title);
+    return '';
+}
+
+/** GET /poster：代拉防盗链/被墙封面，原图 404/失效时按片名搜豆瓣海报兜底 */
+async function poster(inReq, reply) {
+    let target = String(inReq.query?.u || '');
+    if (target && !/^https?:\/\//i.test(target)) {
+        try { target = Buffer.from(target, 'base64url').toString('utf8'); } catch { target = ''; }
+    }
+    target = cleanCoverUrl(target);
+    const title = String(inReq.query?.t || '').trim();
+    const cacheKey = `${target}|${title}`;
+    const send = (obj) => reply
+        .header('Content-Type', obj.type)
+        .header('Cache-Control', 'public, max-age=86400')
+        .send(obj.body);
+
+    const hit = posterCache.get(cacheKey);
+    if (hit) return send(hit);
+    if (posterPending.has(cacheKey)) {
+        const shared = await posterPending.get(cacheKey);
+        if (shared) return send(shared);
+        return defaultPosterHandler(inReq, reply);
+    }
+
+    const task = (async () => {
+        try {
+            let got = target ? await fetchWithFallback(target) : null;
+            if (!got && title) {
+                const fallbackUrl = await findDoubanPosterByTitle(title);
+                if (fallbackUrl && fallbackUrl !== target) {
+                    got = await fetchWithFallback(fallbackUrl);
+                }
+            }
+            if (got) {
+                if (posterCache.size >= 240) {
+                    const keys = [...posterCache.keys()].slice(0, 80);
+                    for (const k of keys) posterCache.delete(k);
+                }
+                posterCache.set(cacheKey, got);
+            }
+            return got;
+        } finally {
+            posterPending.delete(cacheKey);
+        }
+    })();
+
+    posterPending.set(cacheKey, task);
+    const result = await task;
+    if (result) return send(result);
+    return defaultPosterHandler(inReq, reply);
+}
 
 /**
  * DYXS2 模板苹果CMS 通用 spider 工厂
@@ -89,26 +380,13 @@ export default function DYXS2(opt) {
     }
   };
 
-  const fixImg = (img) => {
-    if (!img) return '';
-    let s = String(img).trim();
-    // 站点图片代理前缀（img.php / db.php）：剥掉后是图床直链
-    const proxy = s.match(/^\/(?:img|db)\.php\?url=(.+)$/i);
-    if (proxy) s = decodeURIComponent(proxy[1]);
-    // 协议相对 URL 补 https
-    if (s.startsWith('//')) s = 'https:' + s;
-    // 站点把第三方图床写成 /host/path（单斜杠），补 https:// 否则客户端拼到 API base 回 404
-    if (/^\/[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(\/|$)/i.test(s)) s = 'https://' + s.replace(/^\//, '');
-    return s;
-  };
-
   // 解析列表项：兼容 MACCMS 的几种皮肤
   //  - 列表式：div.module-item > div.module-item-style.video-name a
   //  - 海报式：a.module-item 自身即详情链接
   //  - 搜索页：.module-search-item > .video-serial
   //  - 精简式：#main .module-item（上游那套选择器）
   const DETAIL_HREF = /detail\/id\/(\d+)(?:\.html)?/;
-  const parseItems = ($) => {
+  const parseItems = ($, inReq) => {
     const rows = $('div.module-item, a.module-item, #main .module-item, .module-search-item');
     const out = [];
     const seen = new Set();
@@ -132,11 +410,12 @@ export default function DYXS2(opt) {
         || imgEl.attr('alt')
         || linkEl.attr('title')
         || linkEl.text().trim();
+      const cleanTitle = title.slice(0, 80);
       const remarks = $el.find('.module-item-caption, .module-item-note, .module-item-text').first().text().trim();
       out.push({
         vod_id: idm[1],
-        vod_name: title.slice(0, 80),
-        vod_pic: fixImg(img),
+        vod_name: cleanTitle,
+        vod_pic: resolveCoverPic(inReq, img, cleanTitle),
         vod_remarks: remarks.slice(0, 30),
       });
     });
@@ -171,12 +450,12 @@ export default function DYXS2(opt) {
   // 但遇到「show 返回 200 却解析不到条目」的站（蜡笔列表页 12s 一页），
   // 还要再串行等 type 路径 12s —— 一次点开就 24s+。
   // 并发后总耗时 = 最慢那个路径，代价是多一次请求（快站 0.1s 可忽略）。
-  const tryList = async (server, base, paths) => {
+  const tryList = async (inReq, server, base, paths) => {
     const uniq = [...new Set(paths)];
     const rows = await Promise.all(uniq.map(async (p) => {
       const html = await request(`${base}${p}`, server);
       const $ = load(html);
-      const list = parseItems($);
+      const list = parseItems($, inReq);
       const hasNext = $('#page a:contains("下一页"), .page a:contains("下一页"), a:contains("下一页")').length > 0;
       return {list, hasNext};
     }));
@@ -300,7 +579,7 @@ export default function DYXS2(opt) {
     const paths = hasFilter
       ? [buildShowUrl(tid, page, filters), buildTypeUrl(tid, page, filters)]
       : [buildShowUrl(tid, page, {}), buildTypeUrl(tid, page, {})];
-    const {list, hasNext} = await tryList(inReq.server, url, [...new Set(paths)]);
+    const {list, hasNext} = await tryList(inReq, inReq.server, url, [...new Set(paths)]);
     return {
       page,
       pagecount: hasNext ? page + 1 : page,
@@ -322,14 +601,21 @@ export default function DYXS2(opt) {
           : `${url}/index.php/vod/detail/id/${id}.html`;
       const html = await request(detailUrl, inReq.server);
       const $ = load(html);
+      const vodName = $('.page-title').first().text().trim() || $('h1').first().text().trim();
+      // 详情页主图常在 div.module-item-pic img 的 data-src（src 常是 loading.png 占位图）
+      const picCandidates = [
+        $('.module-item-pic img').first().attr('data-src'),
+        $('.mobile-play .lazyload').first().attr('data-src'),
+        $('.module-item-pic img').first().attr('data-original'),
+        $('meta[property="og:image"]').attr('content'),
+        $('.module-item-pic img').first().attr('src'),
+      ];
+      const bestPic = picCandidates.find(c => cleanCoverUrl(c)) || '';
       const vod = {
         vod_id: id,
         // 列表式皮肤: .page-title；海报式皮肤: h1
-        vod_name: $('.page-title').first().text().trim() || $('h1').first().text().trim(),
-        vod_pic: fixImg($('.mobile-play .lazyload').first().attr('data-src')
-          || $('.module-item-pic img').first().attr('data-src')
-          || $('meta[property="og:image"]').attr('content')
-          || ''),
+        vod_name: vodName,
+        vod_pic: resolveCoverPic(inReq, bestPic, vodName),
         vod_content: $('.video-info-content').first().text().trim()
           || $('.module-info-content').first().text().trim()
           || $('.video-info-itemtitle:contains("剧情")').next().find('p').text().trim(),
@@ -385,7 +671,7 @@ export default function DYXS2(opt) {
       `/index.php/vod/search/wd/${wd}.html`,
       `/index.php/vod/search/page/${page}/wd/${wd}.html`,
     ];
-    const {list} = await tryList(inReq.server, url, paths);
+    const {list} = await tryList(inReq, inReq.server, url, paths);
     return {page, pagecount: list.length >= 20 ? page + 1 : page, list};
   }
 
@@ -428,7 +714,10 @@ export default function DYXS2(opt) {
 
   return {
     meta: {key, name, type},
-    api: async (fastify) => registerSpiderRoutes(fastify, {init, home, category, detail, play, search, proxy, test}),
+    api: async (fastify) => {
+      registerSpiderRoutes(fastify, {init, home, category, detail, play, search, proxy, test});
+      fastify.get('/poster', poster);
+    },
     check: getUrl,
   };
 }
