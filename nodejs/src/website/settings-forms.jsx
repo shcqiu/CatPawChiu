@@ -69,7 +69,7 @@ export function SiteDomainSetting({api, name, speedApi, hint, siteKey, accountTa
         <div className="domain-speed">
           <div className="ds-head">
             <span className="ds-current">
-              当前线路：<b>{String(speed?.base || '检测中…').replace(/^https?:\/\/(www\.)?/, '')}</b>
+              当前线路：<b>{speed?.baseName || String(speed?.base || '检测中…').replace(/^https?:\/\/(www\.)?/, '')}</b>
               {speed?.latency > 0 ? <em> {speed.latency}ms</em> : null}
             </span>
             <Button size="small" type="link" loading={probing} onClick={reprobe}>重新测速</Button>
@@ -80,7 +80,7 @@ export function SiteDomainSetting({api, name, speedApi, hint, siteKey, accountTa
                 <span key={x.url}
                       className={`ds-item${x.ok ? '' : ' bad'}${speed.base === x.url ? ' on' : ''}`}
                       title={x.error || ''}>
-                  {String(x.url).replace(/^https?:\/\/(www\.)?/, '')}
+                  {x.name || String(x.url).replace(/^https?:\/\/(www\.)?/, '')}
                   {x.ok ? <i>{x.ms}ms</i> : <i>不可用</i>}
                 </span>
               ))}

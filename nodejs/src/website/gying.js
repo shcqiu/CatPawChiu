@@ -10,6 +10,7 @@
  *
  * 本文件既是配置面板的后端（/website/gying → /gying/*），也给 spider 提供会话与请求能力。
  */
+import {domainToUnicode} from 'url';
 import req from '../util/req.js';
 import {TIMEOUT_LONG} from '../util/timeouts.js';
 
@@ -17,18 +18,44 @@ const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 const DB = '/gying';
 
 /**
- * 站点全部镜像（2026-12-02 实测只有这 4 个，且都走 www.）
- *   肖申克的救赎 / 阿甘正传 / 盗梦空间 / 星际穿越
- * 写 punycode 而不是中文：axios 拿中文 host 会 ECONNRESET。
+ * 站点官方镜像（2026-12-25 对齐上游官方 8 节点）：
+ *   教父 / 星际穿越 / 盗梦空间 / 黑客帝国 / 肖申克的救赎 + hgeme.com / hgeme.net / hgeme.org
+ *
+ * 全部写「带 www. 的地址」并交给 normalizeUrl 转 punycode：
+ *   1. 裸域（如 教父.com / hgeme.com）实测全部 301/302 跳到 www.，每次请求多付一跳延迟；
+ *   2. 更严重的是跨主机跳转时 axios/follow-redirects 会丢弃 Cookie 头，到达 www. 时变成未登录，
+ *      导致 /res/* 与 /search 返回「未登录」空列表（分类/搜索全空）。
+ *   3. 旧镜像「阿甘正传.com」直连已被 ECONNRESET 重置，不再作为默认节点（手动添加仍支持）。
  */
 export const DEFAULT_URLS = [
+    'https://www.教父.com',
+    'https://www.星际穿越.com',
+    'https://www.盗梦空间.com',
+    'https://www.黑客帝国.com',
+    'https://www.肖申克的救赎.com',
+    'https://www.hgeme.com',
+    'https://www.hgeme.net',
+    'https://www.hgeme.org',
+];
+
+/** 已确认官方镜像裸域的 punycode/ascii 主机名：规范化时自动补 www.，避免用户填裸域触发 Cookie 丢失 */
+const BARE_MIRROR_HOSTS = new Set([
+    'xn--wcv59z.com',              // 教父.com
+    'xn--kivn76b41nnhi.com',       // 星际穿越.com
+    'xn--10vr61a3xc5x3b.com',      // 盗梦空间.com
+    'xn--vcsx1ip8b8w4i.com',       // 黑客帝国.com
+    'xn--74qz10cqsltibh40akss.com',// 肖申克的救赎.com
+    'xn--dpqv20e8ug6r8a.com',      // 阿甘正传.com
+    'hgeme.com', 'hgeme.net', 'hgeme.org',
+]);
+
+const OLD_DEFAULT_URLS = new Set([
     'https://www.xn--74qz10cqsltibh40akss.com',
     'https://www.xn--dpqv20e8ug6r8a.com',
     'https://www.xn--10vr61a3xc5x3b.com',
     'https://www.xn--kivn76b41nnhi.com',
-    // 上游源多出来的第 5 个镜像（教父.com），2026-12-03 实测 200
     'https://www.xn--wcv59z.com',
-];
+]);
 
 /** 挑战页特征 / 未登录特征 */
 const POW_PAGE_RE = /浏览器安全验证|powSolve-|pow\.worker-/;
@@ -37,16 +64,28 @@ const POW_EXPIRED_RE = /"code"\s*:\s*419|浏览器验证已过期/;
 
 const txt = (resp) => (typeof resp?.data === 'string' ? resp.data : JSON.stringify(resp?.data ?? ''));
 
-/** 域名规范化：补协议、去尾斜杠、IDN 转 punycode */
+/** 域名规范化：补协议、去尾斜杠、IDN 转 punycode；已知官方镜像裸域统一收敛到 www. */
 export function normalizeUrl(input) {
     let s = String(input || '').trim();
     if (!s) return '';
     if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
     try {
         const u = new URL(s);
-        return u.origin;
+        let host = u.hostname.toLowerCase();
+        if (BARE_MIRROR_HOSTS.has(host)) host = 'www.' + host;
+        return new URL(`${u.protocol}//${host}${u.port ? ':' + u.port : ''}`).origin;
     } catch (e) {
         return '';
+    }
+}
+
+/** 展示用中文域名（去掉 www.，把 punycode 还原成中文） */
+export function displayHost(url) {
+    try {
+        const host = domainToUnicode(new URL(String(url || '')).hostname);
+        return host.replace(/^www\./i, '') || String(url || '');
+    } catch (_) {
+        return String(url || '').replace(/^https?:\/\/(www\.)?/i, '');
     }
 }
 
@@ -66,19 +105,33 @@ export const setAccount = async (server, { username, password } = {}) => {
 };
 
 export const getUrls = async (server) => {
+    const defaults = DEFAULT_URLS.map(normalizeUrl).filter(Boolean);
     const raw = await server.db.getObjectDefault(`${DB}/urls`, []);
     const list = [...new Set((Array.isArray(raw) ? raw : []).map(normalizeUrl).filter(Boolean))];
-    // 默认域名是中文写法，必须过一遍 normalizeUrl 转成 punycode，
-    // 否则 axios 拿中文 host 会直接 ECONNRESET（表现为 PoW/登录瞬间失败）。
-    return list.length ? list : DEFAULT_URLS.map(normalizeUrl).filter(Boolean);
+    if (!list.length) return defaults;
+
+    // 一次性迁移（urlsVer < 2）：老库默认还是旧 5 域名，自动升级到官方 8 新节点；
+    // 若用户自己加过其它自定义域名则只补齐缺失的官方默认节点。迁移只跑一次，之后尊重用户增删。
+    const ver = Number(await server.db.getObjectDefault(`${DB}/urlsVer`, 1)) || 1;
+    if (ver < 2) {
+        const next = list.every((u) => OLD_DEFAULT_URLS.has(u))
+            ? defaults
+            : [...new Set([...list, ...defaults])];
+        try {
+            await server.db.push(`${DB}/urls`, next);
+            await server.db.push(`${DB}/urlsVer`, 2);
+            forgetBase(server);
+        } catch (e) { /* 落库失败本次也用新列表 */ }
+        return next;
+    }
+    return list;
 };
 
 export const setUrls = async (server, urls) => {
     const list = [...new Set((Array.isArray(urls) ? urls : []).map(normalizeUrl).filter(Boolean))];
     await server.db.push(`${DB}/urls`, list);
-    baseCache.clear();
-    badUrls.clear();
-    try { server.db.delete(`${DB}/base`); } catch (e) { /* 旧记忆作废 */ }
+    await server.db.push(`${DB}/urlsVer`, 2);
+    forgetBase(server);
     return list;
 };
 
@@ -131,25 +184,53 @@ const badUrls = new Map();         // urls.join(',') -> Map<url, until>
 const probing = new Set();         // 后台续测中，避免并发重复跑
 
 /** 单域名探活：返回 {url, ok, ms, error}；只剩站点壳页也算可用（PoW 页是正常的） */
-async function probeOne(url, timeout = 7000) {
+async function probeOne(rawUrl, timeout = 7000) {
+    let url = normalizeUrl(rawUrl) || rawUrl;
     const t = Date.now();
     try {
         const resp = await req.get(url + '/', {
             headers: PROBE_HEADERS,
             timeout,
-            // 与真实请求走同一条链路（含代理环境），测出来的延迟才有参考价值
+            // 与真实请求走同一条链路（proxy:false 直连 + 系统路由），测出来的延迟才有参考价值
             validateStatus: () => true,
             transformResponse: [(x) => x],
         });
-        const ms = Date.now() - t;
+        let ms = Date.now() - t;
         const body = typeof resp?.data === 'string' ? resp.data : '';
         if (resp?.status !== 200) return { url, ok: false, ms, error: `HTTP ${resp?.status || 0}` };
         if (!SITE_MARK_RE.test(body)) return { url, ok: false, ms, error: '不像观影站点' };
+
+        // 若自定义裸域跳转到了最终主机（如 www.），把地址收敛到最终 origin 并单独测一次无跳转延迟，
+        // 避免会话 base 落在跳转前地址导致 Cookie 丢失或延迟虚高。
+        const finalOrigin = (() => {
+            try { return normalizeUrl(new URL(resp.request?.res?.responseUrl || url).origin); } catch (_) { return ''; }
+        })();
+        if (finalOrigin && finalOrigin !== url) {
+            url = finalOrigin;
+            const t2 = Date.now();
+            try {
+                const r2 = await req.get(url + '/', {
+                    headers: PROBE_HEADERS, timeout, validateStatus: () => true, transformResponse: [(x) => x],
+                });
+                ms = Date.now() - t2;
+                const b2 = typeof r2.data === 'string' ? r2.data : '';
+                if (r2.status !== 200 || !SITE_MARK_RE.test(b2)) {
+                    return { url, ok: false, ms, error: `HTTP ${r2.status || 0}` };
+                }
+            } catch (e2) {
+                return { url, ok: false, ms: Date.now() - t2, error: e2?.code || e2?.message || '连接失败' };
+            }
+        }
         return { url, ok: true, ms };
     } catch (e) {
         return { url, ok: false, ms: Date.now() - t, error: e?.code || e?.message || '连接失败' };
     }
 }
+
+/** 测速列表统一按「可用优先 + 延迟升序」排序，并附中文展示名供配置页显示 */
+const decorateRows = (list) => (Array.isArray(list) ? list : [])
+    .map((x) => ({ ...x, url: normalizeUrl(x.url) || x.url, name: displayHost(x.url) }))
+    .sort((a, b) => (Number(b.ok) - Number(a.ok)) || (Number(a.ms) - Number(b.ms)));
 
 /** 并发测所有域名，跑两轮取各自最好成绩。
  *
@@ -168,11 +249,16 @@ export async function probeUrls(server) {
         const one = await probeOne(urls[0]);
         return { urls, list: [one], best: one.ok ? one : null };
     }
+    const results = [];
+    const pushResult = (idx, r) => {
+        results[idx] = r;
+        merge(r);
+    };
     await Promise.all([
-        Promise.all(urls.map(u => probeOne(u).then(merge))),
-        Promise.all(urls.map(u => probeOne(u).then(merge))),
+        Promise.all(urls.map((u, i) => probeOne(u).then((r) => pushResult(i, r)))),
+        Promise.all(urls.map((u, i) => probeOne(u).then((r) => merge(r)))),
     ]);
-    const list = urls.map(u => best.get(u)).filter(Boolean);
+    const list = urls.map((_, i) => results[i]).filter(Boolean);
     const ok = list.filter(x => x.ok).sort((a, b) => a.ms - b.ms);
     return { urls, list, best: ok[0] || null };
 }
@@ -208,15 +294,16 @@ async function measure(server, urls, cacheKey) {
             return { urls: alive, list: rows, best: ok[0] || null };
         })();
     const chosen = real.best?.url || alive[0] || urls[0];
+    const sortedList = decorateRows(real.list);
     const record = {
         url: chosen,
         latency: real.best?.ms ?? -1,
         at: Date.now(),
-        list: real.list,
+        list: sortedList,
     };
-    baseCache.set(cacheKey, { at: record.at, base: chosen, latency: record.latency, list: real.list });
+    baseCache.set(cacheKey, { at: record.at, base: chosen, latency: record.latency, list: sortedList });
     await saveBase(server, record);
-    console.log(`[gying] 域名择优 → ${chosen} (${record.latency}ms) | ${real.list.map(x => `${x.url.replace(/^https?:\/\//, '')}=${x.ok ? x.ms + 'ms' : '×'}`).join(' ')}`);
+    console.log(`[gying] 域名择优 → ${displayHost(chosen)} (${record.latency}ms) | ${sortedList.map(x => `${displayHost(x.url)}=${x.ok ? x.ms + 'ms' : '×'}`).join(' ')}`);
     return chosen;
 }
 
@@ -393,8 +480,9 @@ export async function request(session, method, path, body, extraHeaders, depth =
     } catch (e) {
         netError = e;
     }
-    // 连不上（域名挂了 / DNS 污染）就换一个镜像重试，别让整次起播失败
-    if (netError && depth === 0 && session.server) {
+    // 连不上（域名挂了 / DNS 污染）或服务端 5xx 就换一个镜像重试，别让整次起播失败
+    const needSwitch = netError || (resp && Number(resp.status) >= 500);
+    if (needSwitch && depth === 0 && session.server) {
         try {
             if (await failover(session.server, session)) {
                 return request(session, method, path, body, extraHeaders, depth + 1);
@@ -678,15 +766,19 @@ export default async function gying(fastify) {
         const cacheKey = urls.join(',');
         const mem = baseCache.get(cacheKey);
         if (mem && Date.now() - mem.at < BASE_TTL * 4) {
-            return res.send({ code: 0, data: { base: mem.base, latency: mem.latency, at: mem.at, list: mem.list || [], urls } });
+            return res.send({ code: 0, data: { base: mem.base, baseName: displayHost(mem.base), latency: mem.latency, at: mem.at, list: decorateRows(mem.list), urls } });
         }
         let saved = null;
         try { saved = await req.server.db.getObjectDefault(`${DB}/base`, null); } catch (e) { saved = null; }
-        if (saved?.url) {
-            return res.send({ code: 0, data: { base: saved.url, latency: saved.latency, at: saved.at, list: saved.list || [], urls } });
+        if (saved?.url && urls.includes(saved.url)) {
+            return res.send({ code: 0, data: { base: saved.url, baseName: displayHost(saved.url), latency: saved.latency, at: saved.at, list: decorateRows(saved.list), urls } });
         }
         const probe = await probeUrls(req.server);
-        res.send({ code: 0, data: { base: probe.best?.url || urls[0], latency: probe.best?.ms ?? -1, at: Date.now(), list: probe.list, urls } });
+        const bestUrl = probe.best?.url || urls[0];
+        const list = decorateRows(probe.list);
+        baseCache.set(cacheKey, { at: Date.now(), base: bestUrl, latency: probe.best?.ms ?? -1, list });
+        await saveBase(req.server, { url: bestUrl, latency: probe.best?.ms ?? -1, at: Date.now(), list });
+        res.send({ code: 0, data: { base: bestUrl, baseName: displayHost(bestUrl), latency: probe.best?.ms ?? -1, at: Date.now(), list, urls } });
     });
 
     // 立即重新测速并切换（不看缓存）
@@ -695,7 +787,7 @@ export default async function gying(fastify) {
         badUrls.clear();
         const base = await pickBase(req.server, true);
         const mem = baseCache.get((await getUrls(req.server)).join(',')) || {};
-        res.send({ code: 0, data: { base, latency: mem.latency ?? -1, at: mem.at || Date.now(), list: mem.list || [] } });
+        res.send({ code: 0, data: { base, baseName: displayHost(base), latency: mem.latency ?? -1, at: mem.at || Date.now(), list: decorateRows(mem.list) } });
     });
 
     fastify.get('/urls', async (req, res) => {
