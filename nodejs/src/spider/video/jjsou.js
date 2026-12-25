@@ -15,7 +15,7 @@
  * 每类网盘一个文件夹，点进去是单条资源，详情走统一网盘解析。
  */
 import axios from 'axios';
-import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey} from '../../util/pan.js';
+import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey, buildVodLinks} from '../../util/pan.js';
 import {TIMEOUT_LONG, TIMEOUT_SHORT} from '../../util/timeouts.js';
 import {sortFolders} from '../../util/folder-sort.js';
 
@@ -229,6 +229,8 @@ async function detail(inReq) {
         vod_name: cleanText(pack.title) || pack.name || 'JJ搜资源',
         vod_content: pack.scope === 'item' ? String(links[0] || '') : `JJ搜：${links.length} 条资源`,
     };
+    const itemVodLinks = buildVodLinks(links);
+    if (itemVodLinks.length) vod.vod_links = itemVodLinks;
     if (!links.length) return {list: [vod]};
 
     const settled = await Promise.allSettled(links.map((url) => withTimeout(panDetail([url], inReq), 15000)));

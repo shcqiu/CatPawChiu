@@ -62,7 +62,7 @@ import {configureP3, getP3Config, getSpiderHealth, getSpiderHealthSnapshot, preh
 // 牛二包 4K 网盘源（七味/片库/剧透；快映4K、多多4K 已移除）
 
 // 网盘型站源（原盘·4K 等）要调宿主解析能力
-import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos} from './util/pan.js';
+import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, normalizeDetailVodLinks} from './util/pan.js';
 
 // AppV7 系（2026-12-13 从「豆儿」包移植）：粉猪 / 蒙太奇 走同一套引导 + AES/RSA 协议
 
@@ -171,7 +171,7 @@ export default async function router(fastify, {db, config: serverConfig}) {
                 if (!list.length) return {vod_play_from: '', vod_play_url: '', notes: []};
                 try {
                     const out = await panDetail(list, {server: opts?.server || fastify});
-                    return {vod_play_from: out?.froms || '', vod_play_url: out?.urls || '', notes: []};
+                    return {vod_play_from: out?.froms || '', vod_play_url: out?.urls || '', vod_links: out?.links || [], notes: []};
                 } catch (e) {
                     return {vod_play_from: '', vod_play_url: '', notes: [String(e?.message || e)]};
                 }
@@ -429,9 +429,19 @@ export default async function router(fastify, {db, config: serverConfig}) {
         // 路由里用 res.send() 没 return 时，fastify 会以 undefined payload 再走一遍钩子，
         // 这里必须放行，否则 JSON.parse(undefined) 会抛错并让进程崩在 writeHead
         if (typeof payload !== 'string') return payload
-        // 一次解析贯穿形状巡检与弹幕注入，避免同一段 JSON 在 detail 上解析两遍
+        // 一次解析贯穿 vod_links 规范化、形状巡检与弹幕注入，避免同一段 JSON 解析多遍
         let parsed = null;
         try { parsed = JSON.parse(payload) } catch (_) { /* 非 JSON / 空壳降级响应 */ }
+        // Arcane 原生盘检兜底：原生详情页从 vod_links 读取原始网盘分享链接做有效性检测，
+        // 不会用 vod_play_url 里的内部播放 token。这里只补/规范化 vod_links，绝不改播放线路字段。
+        // 注意：必须合并进这唯一的 onSend 钩子，不能再另加一个 async onSend 钩子——
+        // 否则多一跳 microtask 会让「async 路由里裸 reply.send() 未 return」的接口（如 /check、/config）
+        // 在响应结束前先被 Fastify wrapThenable 再 send 一次，进程直接崩在 ERR_HTTP_HEADERS_SENT。
+        if (url.split('?')[0].endsWith('/detail') && parsed && Array.isArray(parsed.list)) {
+            try {
+                if (normalizeDetailVodLinks(parsed)) payload = JSON.stringify(parsed)
+            } catch (_) { /* vod_links 规范化失败不影响原响应 */ }
+        }
         // detail 形状巡检：只记录异常，绝不改写响应。
         // 站源形态差异很大（网盘 token / 自定义协议 / 空壳降级都合法），
         // 一旦在这里动 payload，很容易把本来能播的源改成不能播。

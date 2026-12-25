@@ -1,4 +1,4 @@
-import { ua, init as _init ,detail as _detail ,proxy ,play } from '../../util/pan.js';
+import { ua, init as _init ,detail as _detail ,proxy ,play ,buildVodLinks } from '../../util/pan.js';
 import { load } from 'cheerio';
 import {smart} from "../../website/wogg.js";
 import {TIMEOUT_LONG} from '../../util/timeouts.js';
@@ -233,6 +233,8 @@ async function detail(inReq, _outResp) {
             vod.vod_play_from = vodFromUrl.froms;
             vod.vod_play_url = vodFromUrl.urls;
         }
+        const vodLinks = buildVodLinks(shareUrls);
+        if (vodLinks.length) vod.vod_links = vodLinks;
         videos.push(vod);
     }
     return {

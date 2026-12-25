@@ -1,5 +1,5 @@
 import {load} from 'cheerio';
-import {ua, init as _init, detail as _detail, proxy, play} from '../../util/pan.js';
+import {ua, init as _init, detail as _detail, proxy, play, buildVodLinks} from '../../util/pan.js';
 import {createSmartUrl, cmsClassValidate} from '../../util/smart-url.js';
 import {resolveSubClasses, buildFilters} from '../../util/maccms-subclass.js';
 import {TIMEOUT_SHORT} from '../../util/timeouts.js';
@@ -367,6 +367,8 @@ export default function DYXS2(opt) {
         vod.vod_play_from = vodFromUrl.froms;
         vod.vod_play_url = vodFromUrl.urls;
       }
+      const vodLinks = buildVodLinks(shareUrls);
+      if (vodLinks.length) vod.vod_links = vodLinks;
       videos.push(vod);
     }
     return {list: videos};

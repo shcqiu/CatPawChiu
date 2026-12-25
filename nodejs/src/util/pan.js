@@ -48,6 +48,115 @@ export async function init(inReq, _outResp) {
     return {};
 }
 
+const SHARE_TEXT_URL_RE = /https?:\/\/[^\s"'<>，。；、）)】\]]+/i;
+const SHARE_URL_SCAN_RE = /https?:\/\/[^\s"'<>#$*，。；、）)】\]]+/gi;
+
+/** 从分享文本里拆出干净 URL 和提取码（兼容 URL 后紧跟「提取码:xxxx」） */
+function parseShareText(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return null;
+    const m = text.match(SHARE_TEXT_URL_RE);
+    if (!m) return null;
+    const url = m[0].replace(/[，。；、,.!！?？:：]+$/g, '');
+    let password = '';
+    try {
+        const u = new URL(url);
+        password = u.searchParams.get('pwd') || u.searchParams.get('password') || u.searchParams.get('passcode') || '';
+    } catch (_) { /* 非法 URL 后面由网盘 validator 拦截 */ }
+    if (!password) {
+        const pm = text.match(/(?:提取码|访问码|密码|pwd)[:：\s=]*([A-Za-z0-9]{4,8})/i);
+        if (pm) password = pm[1];
+    }
+    return {url, password};
+}
+
+/** 按主机名识别 Arcane 盘检支持的网盘（不依赖本地是否启用该网盘，盘检查的是分享本身有效性） */
+function matchCheckablePan(url) {
+    let host = '';
+    try {
+        host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+    } catch (_) {
+        return null;
+    }
+    const is123 = /(?:^|\.)123(?:pan|684|685|912|592|865)\.(?:com|cn)$/.test(host);
+    let hit = null;
+    if (host === 'pan.quark.cn' || host === 'quark.cn' || host.endsWith('.quark.cn')) hit = {key: 'quark', label: '夸克'};
+    else if (host === 'uc.cn' || host.endsWith('.uc.cn')) hit = {key: 'uc', label: 'UC'};
+    else if (host === 'pan.baidu.com' || host === 'yun.baidu.com') hit = {key: 'baidu', label: '百度'};
+    else if (host === 'cloud.189.cn' || host.endsWith('.cloud.189.cn')) hit = {key: 'tianyi', label: '天翼云盘'};
+    else if (is123) hit = {key: '123', label: '123网盘'};
+    else if (host === '115.com' || host === '115cdn.com' || host.endsWith('.115.com') || host === 'anxia.com') hit = {key: '115', label: '115'};
+    else if (['alipan.com', 'aliyundrive.com', 'alipan.cn', 'aliyundrive.cn'].some((d) => host === d || host.endsWith('.' + d))) hit = {key: 'ali', label: '阿里云盘'};
+    else if (host === 'pan.xunlei.com' || host.endsWith('.xunlei.com')) hit = {key: 'xunlei', label: '迅雷'};
+    else if (host === 'yun.139.com' || host === 'caiyun.139.com' || host.endsWith('.caiyun.139.com')) hit = {key: 'yidong', label: '移动云盘'};
+    else if (host.endsWith('guangyapan.com')) hit = {key: 'guangyapan', label: '光鸭'};
+    if (!hit) return null;
+    let name = hit.label;
+    try {
+        const n = globalThis.getPanName?.(hit.key);
+        if (typeof n === 'string' && n.trim()) name = n.trim();
+    } catch (_) { /* 用兜底中文名 */ }
+    return {key: hit.key, name};
+}
+
+/**
+ * 生成 Arcane 原生详情页盘检读取的 vod_links（原始分享链接列表）。
+ *
+ * 原生盘检（Dart pan_check.dart）只认白名单网盘的直接分享 URL，不认各源 vod_play_url
+ * 里解析后的内部播放 token。神秘包（Lmentor）在 detail 里额外返回 [{name, url}] 让
+ * Arcane 做分享链接列表与有效性检测，这里对齐同一契约（另带 password 便于有码分享）。
+ */
+export function buildVodLinks(urls) {
+    const list = Array.isArray(urls) ? urls : (urls ? [urls] : []);
+    const out = [];
+    const seen = new Set();
+    const nameCount = new Map();
+    for (const item of list) {
+        if (out.length >= 100) break;
+        const obj = item && typeof item === 'object' ? item : null;
+        const ext = parseShareText(obj ? (obj.url || obj.href || '') : item);
+        if (!ext) continue;
+        const pan = matchCheckablePan(ext.url);
+        if (!pan) continue; // 盘检只认白名单网盘的直接分享链接
+        const password = obj?.password ? String(obj.password) : ext.password;
+        const dedupKey = shareKey(ext.url);
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+        if (password && !/([?&])(pwd|password)=/i.test(ext.url)) {
+            ext.url += (ext.url.includes('?') ? '&' : '?') + 'password=' + encodeURIComponent(password);
+        }
+        const baseName = (obj?.name ? String(obj.name) : '') || pan.name || pan.key;
+        const cnt = (nameCount.get(baseName) || 0) + 1;
+        nameCount.set(baseName, cnt);
+        const entry = {name: cnt > 1 ? `${baseName}${cnt}` : baseName, url: ext.url};
+        if (password) entry.password = password;
+        out.push(entry);
+    }
+    return out;
+}
+
+/**
+ * /detail 响应兜底：只补全/规范化 vod_links，绝不改动 vod_play_from / vod_play_url。
+ * 返回是否修改过 data。
+ */
+export function normalizeDetailVodLinks(data) {
+    if (!data || !Array.isArray(data.list)) return false;
+    let changed = false;
+    for (const vod of data.list) {
+        if (!vod || typeof vod !== 'object') continue;
+        let links = buildVodLinks(vod.vod_links);
+        if (!links.length && typeof vod.vod_play_url === 'string' && vod.vod_play_url) {
+            const found = vod.vod_play_url.match(SHARE_URL_SCAN_RE) || [];
+            links = buildVodLinks(found);
+        }
+        if (links.length && JSON.stringify(vod.vod_links || null) !== JSON.stringify(links)) {
+            vod.vod_links = links;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 /** 详情页最多同时解析 4 个网盘链接：原来全并发，一部片子挂 6 个网盘时会一起打出去 */
 const PAN_DETAIL_CONCURRENCY = 4;
 
@@ -188,8 +297,8 @@ export async function detail(shareUrls, req) {
     return {
         froms: finalFroms.join('$$$'),
         urls: urls.join('$$$'),
-        // 回填原始分享链接，push 源用来做 vod_links
-        links: shareUrls,
+        // 回填原始分享链接（{name, url, password?}），供 vod_links / Arcane 原生盘检使用
+        links: buildVodLinks(shareUrls),
         // 每条解析失败的链接与原因，供调用方提示（旧调用方忽略该字段不受影响）
         errors,
     };

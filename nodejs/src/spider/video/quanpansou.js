@@ -14,7 +14,7 @@
  * 复用 pan.js 的统一网盘解析与去重键，播放/中转也走它。
  */
 import req from '../../util/req.js';
-import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey} from '../../util/pan.js';
+import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey, buildVodLinks} from '../../util/pan.js';
 import {TIMEOUT_NORMAL, TIMEOUT_SLOW} from '../../util/timeouts.js';
 import {sortFolders} from '../../util/folder-sort.js';
 
@@ -255,6 +255,8 @@ async function detail(inReq) {
         vod_name: cleanText(pack.title) || pack.name || '全盘搜资源',
         vod_content: pack.scope === 'item' ? String(links[0] || '') : `全盘搜：${links.length} 条资源`,
     };
+    const itemVodLinks = buildVodLinks(links);
+    if (itemVodLinks.length) vod.vod_links = itemVodLinks;
     if (!links.length) return {list: [vod]};
     const settled = await Promise.allSettled(links.map((url) => panDetail([url], inReq)));
     const froms = [];

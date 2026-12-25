@@ -24,7 +24,7 @@ import {
     getAccount,
     getCk,
 } from '../../website/gying.js';
-import { detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos } from '../../util/pan.js';
+import { detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, buildVodLinks } from '../../util/pan.js';
 import { sortFolders } from '../../util/folder-sort.js';
 
 const IMG_HOST = 'https://img.1234cdn.com';
@@ -725,6 +725,8 @@ async function detail(inReq, _outResp) {
                 vod_content: '观影资源（网盘分享，播放时自动转存解析）',
                 type_name: pan?.name || '',
             };
+            const linkVodLinks = buildVodLinks([{url: link.url, name: pan?.name || '', password: link.password || ''}]);
+            if (linkVodLinks.length) vod.vod_links = linkVodLinks;
             const parsed = await parseOne(link.url, inReq);
             if (parsed && parsed.froms && parsed.urls) {
                 vod.vod_play_from = parsed.froms;
@@ -767,6 +769,8 @@ async function detail(inReq, _outResp) {
             vod_content: '观影资源（网盘分享，播放时自动转存解析）',
         };
         if (urls.length) {
+            const legacyVodLinks = buildVodLinks(urls);
+            if (legacyVodLinks.length) vod.vod_links = legacyVodLinks;
             try {
                 const parsed = await panDetail(urls, inReq);
                 if (parsed && parsed.froms && parsed.urls) {

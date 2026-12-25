@@ -13,7 +13,7 @@
  * /category 保留给其它调用方，两边共用同一套分页逻辑。
  */
 import req from '../../util/req.js';
-import {detail as panDetail, play as panPlay, getPanInfos} from '../../util/pan.js';
+import {detail as panDetail, play as panPlay, getPanInfos, buildVodLinks} from '../../util/pan.js';
 import {sortFolders} from '../../util/folder-sort.js';
 
 // 2026-12-09: 上游从裸 IP 改为可配置——默认仍用原地址，但支持在 /wanpan 里配置
@@ -272,6 +272,8 @@ async function detail(inReq) {
         vod_remarks: remarks,
         vod_content: cleanText(item.vod_content) || '万盘网盘资源',
     };
+    const itemVodLinks = buildVodLinks(url ? [url] : []);
+    if (itemVodLinks.length) vod.vod_links = itemVodLinks;
     if (res.froms && res.urls) {
         vod.vod_play_from = res.froms;
         vod.vod_play_url = res.urls;

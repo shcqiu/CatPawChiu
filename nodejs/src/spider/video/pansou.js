@@ -15,7 +15,7 @@
  *   带 res:'results'                    -> data.results（旧实现，已弃用）
  */
 import req from '../../util/req.js';
-import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey} from '../../util/pan.js';
+import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey, buildVodLinks} from '../../util/pan.js';
 import {TIMEOUT_SLOW} from '../../util/timeouts.js';
 import {sortFolders} from '../../util/folder-sort.js';
 
@@ -339,6 +339,8 @@ async function detail(inReq) {
         vod_name: cleanText(pack?.name) || '盘搜搜索结果',
         vod_content: links[0] || '盘搜搜索结果',
     };
+    const itemVodLinks = buildVodLinks(links);
+    if (itemVodLinks.length) vod.vod_links = itemVodLinks;
     if (!links.length) return {list: [vod]};
 
     const settled = await Promise.allSettled(

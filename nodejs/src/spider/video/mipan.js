@@ -12,7 +12,7 @@
  * 上游包里的 quanpan（全盘）其实是同一套接口的另一层皮，没必要重复注册两份源。
  */
 import req from '../../util/req.js';
-import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey as panShareKey} from '../../util/pan.js';
+import {detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, shareKey as panShareKey, buildVodLinks} from '../../util/pan.js';
 import {TIMEOUT_SHORT, TIMEOUT_SLOW} from '../../util/timeouts.js';
 import {sortFolders} from '../../util/folder-sort.js';
 
@@ -240,6 +240,8 @@ async function detail(inReq, _out) {
         vod_name: cleanText(pack.title) || pack.name || '搜索结果',
         vod_content: pack.scope === 'item' ? String(links[0] || '') : '觅盘搜索结果',
     };
+    const itemVodLinks = buildVodLinks(links);
+    if (itemVodLinks.length) vod.vod_links = itemVodLinks;
     if (!links.length) return {list: [vod]};
     // 逐条解析 + 单条超时：一条失效、挂住不影响其它线路
     const settled = await Promise.allSettled(links.map((link) => withTimeout(panDetail([link], inReq), 15000)));
