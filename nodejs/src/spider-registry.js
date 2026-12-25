@@ -66,7 +66,7 @@ import jjsou from "./spider/video/jjsou.js";
 // girigiri：站点 2026-12-05 改版为 SPA，按 m3u8.girigirilove.com/api.php/Vod/get_list 重写
 import girigiri from "./spider/video/girigiri.js";
 // 红果短剧：上游 runtime 里那版签名已失效（播放回 HTTP 200 空体），改用上游新版整段移植
-import hongguo from "./spider/video/hongguo.cjs";
+import hongguo from "./spider/video/hongguo.js";
 // 听友FM：有声小说 / 评书（上游是 MV-Next T4 插件，已按本项目 spider 契约重写）
 import tingyoufm from "./spider/video/tingyoufm.js";
 // 蜻蜓FM / 喜马拉雅 / 小唐短剧：从 TVBox Python 插件按本项目 spider 契约重写
