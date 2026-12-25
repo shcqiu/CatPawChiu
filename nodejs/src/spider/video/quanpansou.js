@@ -233,13 +233,16 @@ async function category(inReq) {
         const url = cleanText(typeof link === 'string' ? link : link?.url);
         const panKey = typeof link === 'string' ? '' : (link?.pan || '');
         const info = getPanInfos().find((p) => p.key === panKey);
-        return {
+        const entry = {
             vod_id: encodeId({name: pack.name || '搜索结果', title: cleanText(typeof link === 'string' ? '' : link?.title) || `资源${i + 1}`,
                               scope: 'item', links: [link]}),
             vod_name: cleanText(typeof link === 'string' ? '' : link?.title) || `资源${i + 1}`,
             vod_remarks: `${info?.name || '网盘'} · ${String(url).replace(/^https?:\/\//i, '').slice(0, 40)}`,
             vod_content: `全盘搜结果：${url}`,
         };
+        const cardLinks = buildVodLinks([{url, password: (typeof link === 'object' ? (link?.password || link?.pwd) : '') || ''}]);
+        if (cardLinks.length) entry.vod_links = cardLinks;
+        return entry;
     }).filter((x) => x.vod_name);
     // 资源列表保留上游原始顺序，不做名称重排
     return {page: 1, pagecount: 1, limit: list.length, total: list.length, list};

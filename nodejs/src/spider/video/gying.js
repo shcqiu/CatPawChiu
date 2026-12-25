@@ -24,7 +24,7 @@ import {
     getAccount,
     getCk,
 } from '../../website/gying.js';
-import { detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, buildVodLinks } from '../../util/pan.js';
+import { detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos, buildVodLinks, panItemVodId, parsePanItemVodId } from '../../util/pan.js';
 import { sortFolders } from '../../util/folder-sort.js';
 
 const IMG_HOST = 'https://img.1234cdn.com';
@@ -396,7 +396,10 @@ const readGroup = (rawId) => {
 };
 
 const readLink = (rawId) => {
-    const l = dec(TAGS.link, rawId);
+    const l = dec(TAGS.link, rawId) || (() => {
+        const p = parsePanItemVodId(rawId);
+        return p ? {url: p.url, title: p.title || p.name, type: p.pan || '', password: p.password || p.pwd || ''} : null;
+    })();
     if (!l || !/^https?:\/\//i.test(String(l.url || ''))) return null;
     return l;
 };
@@ -621,13 +624,20 @@ async function category(inReq, _outResp) {
         const list = slice.map((it, i) => {
             const no = start + i + 1;
             const title = it.title || `${pan.name || '网盘'} 链接${no}`;
-            return {
-                vod_id: enc(TAGS.link, { url: it.url, title, type: it.type }),
+            // Arcane 原生列表页盘检（_FolderPage）直接从卡片本身提取分享链接：
+            // 认 panitem:///pan115:// vod_id（base64 JSON 内的 url）或 vod_links，
+            // 不会逐卡片调 detail（与神秘源列表卡片同构）。
+            // vod_id 改用 panItemVodId 后，detail 仍通过 readLink 兼容解析并走原播放链路。
+            const vodLinks = buildVodLinks([{url: it.url, name: pan.name || '', password: it.password || ''}]);
+            const entry = {
+                vod_id: panItemVodId({url: it.url, title, name: title, pan: pan.key || group.panKey || it.type || ''}),
                 vod_name: title,
                 vod_pic: pan.pic || '',
                 vod_remarks: pan.name || '',
                 type_name: pan.name || '',
             };
+            if (vodLinks.length) entry.vod_links = vodLinks;
+            return entry;
         });
         return { page, pagecount, limit: PAGE_LIMIT, total: links.length, list };
     }

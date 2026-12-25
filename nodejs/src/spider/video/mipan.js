@@ -218,13 +218,17 @@ async function category(inReq) {
         const panKey = link.pan || panOf(url, link.pan)?.key || '';
         const info = infos.find((p) => p.key === panKey);
         const title = cleanText(link.title) || cleanText(pack.name) || `资源${i + 1}`;
-        list.push({
+        const entry = {
             vod_id: encodeId({name: pack.name || '搜索结果', title, scope: 'item', links: [{...link, url}]}),
             vod_name: title,
             vod_pic: info?.pic || '',
             vod_remarks: `${info?.name || panKey || '网盘'} · ${shortUrl(url)}`,
             vod_content: `觅盘搜索结果：${url}`,
-        });
+        };
+        // 列表页盘检直接从卡片字段读取原始分享链接，不依赖逐条 detail
+        const cardLinks = buildVodLinks([{url, password: link.password || link.pwd || ''}]);
+        if (cardLinks.length) entry.vod_links = cardLinks;
+        list.push(entry);
     }
     // 资源列表保留上游原始顺序，不做名称重排
     return {page, pagecount: 1, limit: list.length, total: list.length, list};

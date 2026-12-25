@@ -51,23 +51,71 @@ export async function init(inReq, _outResp) {
 const SHARE_TEXT_URL_RE = /https?:\/\/[^\s"'<>，。；、）)】\]]+/i;
 const SHARE_URL_SCAN_RE = /https?:\/\/[^\s"'<>#$*，。；、）)】\]]+/gi;
 
-/** 从分享文本里拆出干净 URL 和提取码（兼容 URL 后紧跟「提取码:xxxx」） */
+/** 从分享文本里拆出干净 URL 和提取码（兼容 URL 后紧跟「提取码:xxxx」、上游 ### 分隔残留） */
 function parseShareText(raw) {
     const text = String(raw || '').trim();
     if (!text) return null;
     const m = text.match(SHARE_TEXT_URL_RE);
     if (!m) return null;
-    const url = m[0].replace(/[，。；、,.!！?？:：]+$/g, '');
+    let url = m[0].replace(/[，。；、,.!！?？:：]+$/g, '');
     let password = '';
     try {
         const u = new URL(url);
-        password = u.searchParams.get('pwd') || u.searchParams.get('password') || u.searchParams.get('passcode') || '';
+        // 部分上游把多条链接或参数用 ### 拼接（如 .../s/xxx#####?pwd=yyy），
+        // # 之后会被 URL 解析成 fragment 导致链接和提取码一起变形；
+        // 除 139/天翼这类 hash 路由分享页外，统一去掉 fragment。
+        const host = u.hostname.toLowerCase();
+        const hashRouting = host.endsWith('.139.com') || host === 'cloud.189.cn';
+        if (!hashRouting && u.hash) {
+            // 若 pwd 恰好在被截掉的 hash 里（如 #####?pwd=6666），尝试先捞出来
+            const hm = u.hash.match(/[?&](?:pwd|password)=([^&#]+)/i);
+            if (hm) password = decodeURIComponent(hm[1]);
+            u.hash = '';
+        }
+        password = password || u.searchParams.get('pwd') || u.searchParams.get('password') || u.searchParams.get('passcode') || '';
+        url = u.toString();
     } catch (_) { /* 非法 URL 后面由网盘 validator 拦截 */ }
     if (!password) {
-        const pm = text.match(/(?:提取码|访问码|密码|pwd)[:：\s=]*([A-Za-z0-9]{4,8})/i);
-        if (pm) password = pm[1];
+        const pm = text.match(/(?:提取码|访问码|密码|pwd)[:：\s=]+([^\s&#?]+)/i) || text.match(/[?&](?:pwd|password)=([^&#\s]+)/i);
+        if (pm) {
+            try { password = decodeURIComponent(pm[1]); } catch (_) { password = pm[1]; }
+        }
     }
+    // 清洗后再去一次尾部脏字符（例如密码参数被截掉后留下的尾符号）
+    url = url.replace(/[#&]+$/, '');
     return {url, password};
+}
+
+/**
+ * Arcane 原生文件夹列表盘检识别的 panitem:// / pan115:// vod_id 编码。
+ * 与神秘包 buildFolderList 的 panItemId / pan115Id 一致：前缀 + base64(JSON({url, ...}))。
+ */
+export function panItemVodId(payload) {
+    const obj = payload && typeof payload === 'object' ? {...payload} : {url: String(payload || '')};
+    const links = buildVodLinks([{url: obj.url, password: obj.password || obj.pwd || ''}]);
+    const url = links[0]?.url || String(obj.url || '').trim();
+    if (!/^https?:\/\//i.test(url)) return '';
+    let is115 = false;
+    try {
+        is115 = /(^|\.)115\.com$|(^|\.)115cdn\.com$/.test(new URL(url).hostname.toLowerCase());
+    } catch (_) { is115 = false; }
+    const body = {...obj, url, name: obj.name || obj.title || ''};
+    if (links[0]?.password) body.password = links[0].password;
+    return (is115 ? 'pan115://' : 'panitem://') + Buffer.from(JSON.stringify(body), 'utf-8').toString('base64');
+}
+
+/** 解析 panitem:// / pan115:// vod_id，返回 {url, title, name, password} 或 null */
+export function parsePanItemVodId(rawId) {
+    const s = String(rawId || '');
+    if (!s.startsWith('panitem://') && !s.startsWith('pan115://')) return null;
+    try {
+        const b64 = s.replace(/^pan(?:item|115):\/\//, '');
+        const obj = JSON.parse(Buffer.from(b64, 'base64').toString('utf-8'));
+        if (!obj || !/^https?:\/\//i.test(String(obj.url || ''))) return null;
+        return obj;
+    } catch (_) {
+        return null;
+    }
 }
 
 /** 按主机名识别 Arcane 盘检支持的网盘（不依赖本地是否启用该网盘，盘检查的是分享本身有效性） */

@@ -208,12 +208,15 @@ async function category(inReq) {
         const url = cleanText(link.url);
         if (!url) continue;
         const panName = getPanInfos().find((p) => p.key === link.pan)?.name || '网盘';
-        list.push({
+        const entry = {
             vod_id: encodeId({name: pack.name || '搜索结果', title: cleanText(link.title) || `资源${i + 1}`, scope: 'item', links: [link]}),
             vod_name: cleanText(link.title) || `资源${i + 1}`,
             vod_remarks: `${panName} · ${shortUrl(url)}`,
             vod_content: `JJ搜结果：${url}`,
-        });
+        };
+        const cardLinks = buildVodLinks([{url, password: link.password || link.pwd || ''}]);
+        if (cardLinks.length) entry.vod_links = cardLinks;
+        list.push(entry);
     }
     // 资源列表保留上游原始顺序，不做名称重排
     return {page: 1, pagecount: 1, limit: list.length, total: list.length, list};

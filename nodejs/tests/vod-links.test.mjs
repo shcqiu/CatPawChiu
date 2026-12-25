@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildVodLinks, normalizeDetailVodLinks} from '../src/util/pan.js';
+import {buildVodLinks, normalizeDetailVodLinks, panItemVodId, parsePanItemVodId} from '../src/util/pan.js';
 
 test('buildVodLinks 输出 {name, url} 对象并只保留支持的网盘分享链接', () => {
     const list = buildVodLinks([
@@ -51,4 +51,32 @@ test('normalizeDetailVodLinks 只补 vod_links，绝不改动 vod_play_from/vod_
     );
     // 幂等：再跑一次不再产生改动
     assert.equal(normalizeDetailVodLinks(data), false);
+});
+
+test('buildVodLinks 清洗 ### 分隔残留，同时保留 139 网盘 hash 路由链接', () => {
+    const dirty = buildVodLinks(['https://pan.quark.cn/s/7e34d08284e4#####?pwd=6666']);
+    assert.equal(dirty.length, 1);
+    assert.equal(new URL(dirty[0].url).pathname, '/s/7e34d08284e4');
+    assert.equal(dirty[0].password, '6666');
+    assert.ok(!dirty[0].url.includes('###'));
+
+    const c139 = buildVodLinks(['https://yun.139.com/shareweb/#/w/i/2zwSpVMuTRYxx']);
+    assert.equal(c139.length, 1);
+    assert.ok(c139[0].url.includes('#/w/i/'));
+});
+
+test('panItemVodId / parsePanItemVodId 对齐神秘源 panitem://、pan115:// 列表盘检编码', () => {
+    const quarkId = panItemVodId({url: 'https://pan.quark.cn/s/ad278b507253', title: '新聊斋', name: '新聊斋', pan: 'quark'});
+    assert.ok(quarkId.startsWith('panitem://'));
+    const decoded = parsePanItemVodId(quarkId);
+    assert.equal(decoded.url, 'https://pan.quark.cn/s/ad278b507253');
+    assert.equal(decoded.title, '新聊斋');
+    assert.equal(decoded.pan, 'quark');
+
+    const u115 = panItemVodId({url: 'https://115cdn.com/s/swl123abc?password=CNMB', title: '测试', pan: '115'});
+    assert.ok(u115.startsWith('pan115://'));
+    assert.equal(parsePanItemVodId(u115).url.includes('password=CNMB'), true);
+
+    assert.equal(parsePanItemVodId('guanying_link@@@abc'), null);
+    assert.equal(panItemVodId(''), '');
 });

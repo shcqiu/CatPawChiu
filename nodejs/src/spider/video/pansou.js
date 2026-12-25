@@ -299,13 +299,16 @@ async function category(inReq) {
         const id = Buffer.from(JSON.stringify({name: bucket.title, links: bucket.links}), 'utf8').toString('base64url');
         const pans = [...new Set(bucket.links.map((x) => panOf(x, token.cloudType)?.name).filter(Boolean))].join('/');
         const source = bucket.source.replace(/^(tg:|plugin:)/, '');
-        list.push({
+        const entry = {
             vod_id: id,
             vod_name: bucket.title,
             vod_pic: bucket.pic,
             vod_remarks: `${pans}${source ? ' · ' + source : ''}`,
             vod_content: `盘搜：${bucket.links.length} 条线路`,
-        });
+        };
+        const cardLinks = buildVodLinks(bucket.links);
+        if (cardLinks.length) entry.vod_links = cardLinks;
+        list.push(entry);
     }
     // 资源列表保持上游原始顺序：上游按相关度/收录顺序排，前几条通常是有效分享；
     // 按名称重排会把符号/数字开头的失效链接顶到最前面（曾导致点进去全是「分享已取消」）
