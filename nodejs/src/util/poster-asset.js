@@ -6,7 +6,7 @@ export const DEFAULT_POSTER_B64 = '/9j/2wBDAAYGBgYGBgYHBwYJCgkKCQ0MCwsMDRQODw4PD
 export const DEFAULT_POSTER = Buffer.from(DEFAULT_POSTER_B64, 'base64');
 
 /** 判断是否为本机/内网主机名：这些地址在客户端（KoreplayPC/Arcane）里不可作为图片代理地址下发 */
-function isLocalPosterHost(hostname) {
+export function isLocalPosterHost(hostname) {
     const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
     if (!h || h === 'localhost' || h === '0.0.0.0' || h === '::' || h === '::1' || h.endsWith('.local')) return true;
     if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) return true;

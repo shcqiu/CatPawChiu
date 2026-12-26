@@ -21,6 +21,7 @@ import { detail as panDetail, play as panPlay, proxy as panProxy, getPanInfos } 
 import { TIMEOUT_LONG } from '../../util/timeouts.js';
 import { getIPAddress } from '../../util/network.js';
 import { getMainServerPort } from '../../danmu/config.js';
+import { isLocalPosterHost } from '../../util/poster-asset.js';
 
 const BASES = ['https://www.libvio.pw', 'https://libvio.host'];
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -189,14 +190,32 @@ const abs = (p) => {
  * 常被防盗链、证书或查询串特殊字符（?url=https://...、fileid=A*...）拦截，表现为「不显示封面」。
  * 统一改写成本源 /poster?u= 代理：服务端带 Referer 抓回原图再回字节，客户端只需访问猫源自身。
  */
-function posterBase(inReq) {
-    const h = String(inReq?.headers?.['x-forwarded-host'] || inReq?.headers?.host || '').split(',')[0].trim();
-    const proto = String(inReq?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim() || 'http';
-    if (h && !/^(127\.0\.0\.1|localhost)(:|$)/i.test(h) && !/^\[?::1\]?(:|$)/.test(h)) {
-        return `${proto}://${h}`;
+export function posterBase(inReq) {
+    const srv = inReq?.server;
+    // 宿主封装的 request.server.address() 有时不可用，先读底层 http.Server 的监听地址
+    let addr = null;
+    for (const get of [() => srv?.server?.address?.(), () => srv?.address?.()]) {
+        try {
+            const a = get();
+            if (a && typeof a === 'object') { addr = a; break; }
+        } catch { /* 未监听时 address() 会抛 */ }
     }
+    const listenHost = String(addr?.address || '').toLowerCase();
+    const h = String(inReq?.headers?.['x-forwarded-host'] || inReq?.headers?.host || '').split(',')[0].trim();
+    const hostPort = h.match(/:(\d+)$/)?.[1] || '';
+    const port = addr?.port ? String(addr.port) : hostPort || String(getMainServerPort(srv) || '');
+    const hostName = h.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+    // 服务只监听回环（KoreplayPC / Arcane / 手机本机），或拿不到监听地址且 Host 是本机/内网地址：
+    // 一律下发 127.0.0.1，否则客户端经系统代理访问局域网 IP 会失败，立播封面整片不显示。
+    if (listenHost === '127.0.0.1' || listenHost === '::1'
+        || (!listenHost && (!hostName || isLocalPosterHost(hostName)))) {
+        return `http://127.0.0.1${port ? ':' + port : ''}`;
+    }
+    // 服务对外监听（0.0.0.0 / 局域网 IP，例如手机经局域网连电脑）：保留原局域网 IP 兼容手机/电视端
+    const proto = String(inReq?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim() || 'http';
+    if (h && !/^(127\.0\.0\.1|localhost|\[::1\])(:|$)/i.test(h)) return `${proto}://${h}`;
     try {
-        return `http://${getIPAddress()}:${getMainServerPort(inReq?.server)}`;
+        return `http://${getIPAddress()}:${getMainServerPort(srv)}`;
     } catch (_) {
         return '';
     }
