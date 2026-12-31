@@ -1,6 +1,9 @@
 // 斗鱼直播
 // 列表 / 搜索走官方接口；详情 / 播放优先直连官方接口并本地签名（免第三方中转），
 // 官方链路失败时自动回退到旧的中转 + AES-128-ECB 方案。
+// 播放地址由本机 /proxy/flv 边拉边转发：斗鱼签名直链是一次性的且 5 分钟过期
+// （游客 expire=300），客户端直连会在断流/过期后被播放器自动切到下一档（低码率）；
+// 走本机代理后，上游断开由服务端重新签名并续接，客户端看到的是一条不断流的流。
 // 弹幕：/play 下发 extra.liveDanmaku 订阅票据，客户端直连 wss://danmuproxy.douyu.com:8506/
 //
 // 官方签名：GET getEncryption 取 key/rand_str/enc_time，MD5 迭代算 auth，
@@ -18,6 +21,7 @@
 
 import axios from 'axios';
 import crypto from 'crypto';
+import {Readable} from 'node:stream';
 import {TIMEOUT_NORMAL, TIMEOUT_SHORT, TIMEOUT_LONG} from '../../util/timeouts.js';
 
 const KEY = 'douyu';
@@ -163,7 +167,8 @@ async function relayGet(url) {
 
 // ---------------- 官方接口直连 + 本地签名 ----------------
 
-const DOUYU_DID = '10000000000000000000000000001501';
+// 每个进程一个随机 did（与网页端/牛二包一致），避免固定 did 被风控或限流
+const DOUYU_DID = crypto.randomUUID().replace(/-/g, '');
 const ENCRYPTION_API = 'https://www.douyu.com/wgapi/livenc/liveweb/websec/getEncryption';
 const PLAY_API = 'https://www.douyu.com/lapi/live/getH5PlayV1/';
 
@@ -269,14 +274,14 @@ function rateLabel(r) {
   return name;
 }
 
-async function requestOfficialStream(rid, rate, enc, cookie) {
+async function requestOfficialStream(rid, rate, enc, cookie, cdn = '') {
   const ts = Math.floor(Date.now() / 1000);
   const body = new URLSearchParams({
     enc_data: str(enc.enc_data),
     tt: String(ts),
     did: DOUYU_DID,
     auth: computeAuth(rid, ts, enc),
-    cdn: '',
+    cdn: str(cdn),
     rate: String(rate),
     hevc: '0',
     fa: '0',
@@ -558,30 +563,166 @@ async function detail(req) {
   return { list };
 }
 
-// 直播直链缓存：同一房间+档位 60 秒内复用，避免客户端 nextEpisode 反复重连时每次都重新签名。
-// 60 秒远小于斗鱼地址的有效期，既新鲜又不浪费请求。
-const STREAM_CACHE_TTL = 60 * 1000;
-const streamCache = new Map(); // `${rid}|${rate}` -> {url, at}
-
-async function freshOfficialStream(rid, rate, cookie) {
-  const ck = `${rid}|${rate}`;
-  const hit = streamCache.get(ck);
-  if (hit && Date.now() - hit.at < STREAM_CACHE_TTL) return hit.url;
-
+// 官方直链不复用缓存：斗鱼签名地址一次性（同一条地址第二次连接很快被掐断），
+// 缓存旧地址会让客户端重连时直接断流，进而被播放器自动切到下一档低码率。
+async function freshOfficialStream(rid, rate, cookie, cdn = '') {
   // 带 cookie 优先（能拿高码率），cookie 失效再退回游客态
   const attempts = cookie ? [cookie, ''] : [''];
   let lastErr = null;
   for (const c of attempts) {
     try {
       const enc = await getEncryption(c);
-      const url = await requestOfficialStream(rid, rate, enc, c);
-      streamCache.set(ck, { url, at: Date.now() });
-      return url;
+      return await requestOfficialStream(rid, rate, enc, c, cdn);
     } catch (e) {
       lastErr = e;
     }
   }
   throw lastErr || new Error('斗鱼官方流地址获取失败');
+}
+
+// ---------------- 直播流本机代理（参考牛二包：服务端续签 + 续传，客户端不再切档） ----------------
+
+const FLV_MAX_RETRY = 4; // 连续重连失败上限（拿到数据后计数清零）
+const FLV_RETRY_BASE = 400; // 重连退避基数（毫秒）
+
+function flvProxyUrl(req, params) {
+  const headers = req?.headers || {};
+  const rawHost = String(headers['x-forwarded-host'] || headers.host || '').split(',')[0].trim();
+  const proto = String(headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http';
+  let origin = '';
+  if (rawHost) {
+    const host = rawHost.replace(/^(0\.0\.0\.0|\[::\])(?=:|$)/, '127.0.0.1');
+    origin = `${proto}://${host}`;
+  } else {
+    try { origin = req?.server?.address?.().url || ''; } catch (e) { origin = ''; }
+  }
+  if (!origin) return '';
+  const prefix = String(req?.server?.prefix || `/spider/${KEY}/3`).replace(/\/+$/, '');
+  return `${origin.replace(/\/+$/, '')}${prefix}/proxy/flv?${new URLSearchParams(params).toString()}`;
+}
+
+function relayOriginAllowed(url) {
+  try {
+    const origin = new URL(url).origin;
+    return relayOrder('').some((r) => {
+      try { return new URL(r).origin === origin; } catch (e) { return false; }
+    });
+  } catch (e) {
+    return false;
+  }
+}
+
+// 拉取上游 FLV 流（每次调用都用新签名/新中转结果，不复用旧地址）
+async function openFlvStream(url, signal) {
+  const res = await axios.get(url, {
+    responseType: 'stream',
+    timeout: TIMEOUT_NORMAL,
+    signal,
+    headers: {'Accept-Encoding': 'identity'},
+    validateStatus: () => true,
+    proxy: false,
+  });
+  if (res.status !== 200) {
+    try { res.data?.destroy?.(); } catch (e) { /* 忽略 */ }
+    throw new Error(`斗鱼媒体 HTTP ${res.status}`);
+  }
+  return res;
+}
+
+// 把上游 FLV 流接到客户端：上游断开/过期时用 open() 重新拿地址续接；
+// 重连后的新流会再带一个 13 字节 FLV 头，跳过它避免污染已开始的流。
+export async function* pumpFlvStream(firstRes, open, signal) {
+  let res = firstRes;
+  let reconnected = false;
+  let failures = 0;
+  while (!signal.aborted) {
+    if (!res) {
+      try {
+        res = await open(signal);
+        reconnected = true;
+      } catch (e) {
+        failures++;
+        if (failures > FLV_MAX_RETRY) throw e;
+        await sleep(FLV_RETRY_BASE * failures);
+        continue;
+      }
+    }
+    try {
+      let pending = null;
+      let skipHeader = reconnected;
+      for await (let chunk of res.data) {
+        if (signal.aborted) return;
+        if (skipHeader) {
+          pending = pending ? Buffer.concat([pending, chunk]) : Buffer.from(chunk);
+          if (pending.length < 13) continue;
+          const isFlv = pending.subarray(0, 3).toString('ascii') === 'FLV';
+          chunk = pending.subarray(isFlv ? 13 : 0);
+          pending = null;
+          skipHeader = false;
+          if (!chunk.length) continue;
+        }
+        failures = 0;
+        yield chunk;
+      }
+      throw new Error('斗鱼直播流已结束');
+    } catch (e) {
+      if (signal.aborted) return;
+      try { res?.data?.destroy?.(); } catch (err) { /* 忽略 */ }
+      res = null;
+      failures++;
+      if (failures > FLV_MAX_RETRY) throw e;
+      await sleep(FLV_RETRY_BASE * failures);
+    }
+  }
+}
+
+async function flvProxy(req, reply) {
+  const q = req?.query || {};
+  const rid = str(q.rid);
+  const rate = str(q.rate, '-1') || '-1';
+  const cdn = str(q.cdn);
+  const rl = str(q.rl);
+  let open = null;
+
+  if (/^[0-9]{1,20}$/.test(rid) && /^-?[0-9]{1,9}$/.test(rate) && /^[A-Za-z0-9_-]{0,40}$/.test(cdn)) {
+    open = async (signal) => {
+      const cookie = await readDouyuCookie(req?.server);
+      const url = await freshOfficialStream(rid, rate, cookie, cdn);
+      return openFlvStream(url, signal);
+    };
+  } else if (rl) {
+    let relayUrl = '';
+    try { relayUrl = aesDecrypt(rl); } catch (e) { relayUrl = ''; }
+    if (!/^https?:\/\//i.test(relayUrl) || !relayOriginAllowed(relayUrl)) return reply.code(400).send();
+    open = async (signal) => {
+      const raw = await relayGet(relayUrl);
+      const data = JSON.parse(aesDecryptLoose(raw));
+      const url = str(data.url);
+      if (!/^https?:\/\//i.test(url)) throw new Error('斗鱼播放地址为空');
+      return openFlvStream(url, signal);
+    };
+  } else {
+    return reply.code(400).send();
+  }
+
+  const ac = new AbortController();
+  const onClose = () => ac.abort();
+  reply.raw.on('close', onClose);
+  req.raw?.on?.('aborted', onClose);
+
+  let first = null;
+  try {
+    first = await open(ac.signal);
+  } catch (e) {
+    reply.raw.off('close', onClose);
+    req.raw?.off?.('aborted', onClose);
+    return reply.code(502).type('text/plain; charset=utf-8').send('斗鱼直播流获取失败');
+  }
+  reply
+    .header('Content-Type', 'video/x-flv')
+    .header('Cache-Control', 'no-store')
+    .header('Accept-Ranges', 'none');
+  return reply.send(Readable.from(pumpFlvStream(first, open, ac.signal)));
 }
 
 async function play(req) {
@@ -601,26 +742,32 @@ async function play(req) {
   let rid = '';
   if (payload.startsWith('OF2|')) {
     // 新格式：OF2|码率参数|房间号 —— 播放时重新签名，拿当下有效的新地址。
-    // 之前 detail 阶段存的是直链快照，用户点播放时地址可能已过期，
-    // 客户端断流就会自动切下一档，表现成「总是跳低码率」。
+    // 不直接把直链给客户端：斗鱼直链一次性且会过期，断流后客户端会自动切下一档。
+    // 改为下发本机 /proxy/flv，服务端每次重连都重新签名并续接。
     const parts = payload.split('|');
     const rate = str(parts[1], '0');
     rid = str(parts[2]);
     if (!rid) throw new Error('斗鱼播放参数缺少房间号');
-    const cookie = await readDouyuCookie(req?.server);
-    url = await freshOfficialStream(rid, rate, cookie);
+    url = flvProxyUrl(req, {rid, rate});
+    if (!url) {
+      const cookie = await readDouyuCookie(req?.server);
+      url = await freshOfficialStream(rid, rate, cookie);
+    }
   } else if (payload.startsWith('OF|')) {
     // 旧格式兼容：OF|流地址|房间号
     const parts = payload.slice(3).split('|');
     url = parts.slice(0, -1).join('|');
     rid = parts[parts.length - 1] || '';
   } else {
-    // 旧格式：中转接口 URL，保留兼容
+    // 旧格式：中转接口 URL，保留兼容；同样走本机代理以便断流后续签
     if (!/^https?:\/\//i.test(payload)) throw new Error('斗鱼播放参数异常');
-    const raw = await relayGet(payload);
-    const data = JSON.parse(aesDecryptLoose(raw));
-    url = str(data.url);
     rid = ridFromRelayUrl(payload);
+    url = flvProxyUrl(req, {rl: aesEncrypt(payload)});
+    if (!url) {
+      const raw = await relayGet(payload);
+      const data = JSON.parse(aesDecryptLoose(raw));
+      url = str(data.url);
+    }
   }
   if (!/^https?:\/\//i.test(url)) throw new Error('斗鱼播放地址为空');
 
@@ -635,7 +782,7 @@ async function play(req) {
     }
   }
 
-  return { parse: 0, url, header: douyuHeaders(), isLive: true, extra };
+  return { parse: 0, url, format: 'video/x-flv', header: douyuHeaders(), isLive: true, extra };
 }
 
 async function search(req) {
@@ -721,6 +868,7 @@ export default {
     fastify.post('/category', category);
     fastify.post('/detail', detail);
     fastify.post('/play', play);
+    fastify.get('/proxy/flv', flvProxy);
     fastify.post('/search', search);
     fastify.post('/test', test);
     fastify.get('/test', test);
