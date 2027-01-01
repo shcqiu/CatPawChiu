@@ -16,6 +16,9 @@
  *              小唐 归「短剧」、localjs 与 步兵营 顺序对调，新增蜻蜓FM/喜马拉雅/小唐）。
  * 2026-12-24：追加悦听吧、易听书网（均归「音乐」），共 93 条。
  * 2026-12-28：恢复蜡笔 nodejs_labi（2026-12-13 上游挂掉时移除，现上游已恢复），共 94 条。
+ * 2027-01-01：再次从「陌上尘」运行库 /sites/list 反向同步
+ *             （anich 改名「AniCh」、xifannext 改名「稀饭」、悦听吧→悦听、易听书网→易听；
+ *              anich/xifannext/girigiri/ciyuancheng/dmghg 归「动漫」；音乐区顺序调整为 易听/悦听/蜻蜓FM/喜马拉雅）。
  * 同步范围：顺序 + customName + group。
  * enable（启停）不写进种子：空库时种子会被当成已保存列表参与启用过滤，带 enable 会导致 /config 下发 0 个源；
  *       用户当前的启停状态已在 DB 的 /sites/list 里，运行时优先，不受影响。
@@ -41,14 +44,14 @@ export const DEFAULT_SITE_ORDER = [
     {key: 'nodejs_libvio', customName: '立播'},
     {key: 'nodejs_resou'},
     {key: 'nodejs_123ypzysq'},
-    {key: 'nodejs_anich'},
+    {key: 'nodejs_anich', customName: 'AniCh', group: '动漫'},
     {key: 'nodejs_doubi'},
     {key: 'nodejs_guazi'},
     {key: 'nodejs_juzhi'},
     {key: 'nodejs_jinpai'},
     {key: 'nodejs_czzy'},
     {key: 'nodejs_jianpian'},
-    {key: 'nodejs_xifannext'},
+    {key: 'nodejs_xifannext', customName: '稀饭', group: '动漫'},
     {key: 'nodejs_hongguo'},
     {key: 'nodejs_xingya'},
     {key: 'nodejs_baoduanju', customName: '好看'},
@@ -68,9 +71,9 @@ export const DEFAULT_SITE_ORDER = [
     {key: 'nodejs_juxiafan', customName: '下饭'},
     {key: 'nodejs_fengye4k', customName: '枫叶'},
     {key: 'nodejs_hanxiaoquan', customName: '韩圈'},
-    {key: 'nodejs_girigiri', customName: '爱漫'},
-    {key: 'nodejs_ciyuancheng', customName: '次元'},
-    {key: 'nodejs_dmghg', customName: '共和', group: '影视'},
+    {key: 'nodejs_girigiri', customName: '爱漫', group: '动漫'},
+    {key: 'nodejs_ciyuancheng', customName: '次元', group: '动漫'},
+    {key: 'nodejs_dmghg', customName: '共和', group: '动漫'},
     {key: 'nodejs_haopian', customName: '好片'},
     {key: 'nodejs_dongpian', customName: '片帝'},
     {key: 'nodejs_douyu'},
@@ -109,10 +112,10 @@ export const DEFAULT_SITE_ORDER = [
     {key: 'nodejs_binafuren'},
     {key: 'nodejs_ai91'},
     {key: 'nodejs_javrate'},
+    {key: 'nodejs_xiaotang', customName: '小唐', group: '短剧'},
+    {key: 'nodejs_yitingshu', customName: '易听', group: '音乐'},
+    {key: 'nodejs_yuetingba', customName: '悦听', group: '音乐'},
     {key: 'nodejs_qingting', customName: '蜻蜓FM', group: '音乐'},
     {key: 'nodejs_ximalaya', customName: '喜马拉雅', group: '音乐'},
-    {key: 'nodejs_yuetingba', customName: '悦听吧', group: '音乐'},
-    {key: 'nodejs_yitingshu', customName: '易听书网', group: '音乐'},
-    {key: 'nodejs_xiaotang', customName: '小唐', group: '短剧'},
     {key: 'nodejs_labi'},
 ];
