@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, Button, Form, Input, Modal, Space, Switch, Tabs, Tag, message} from 'antd';
+import {MinusCircleOutlined, PlusOutlined} from '@ant-design/icons';
 import axios from 'axios'
 import {http} from './http.js';
 import {gotoAccountTab} from './pan-manager.jsx';
